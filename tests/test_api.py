@@ -33,4 +33,4 @@ async def test_dictionaries_seeded(client):
     r = await client.get("/api/v1/dictionaries")
     assert r.status_code == 200
     data = r.json()
-    assert len(data["dictionaries"]) == 9
+    assert len(data["dictionaries"]) == 13  # OFFICIAL_DICTIONARIES в app/db.py

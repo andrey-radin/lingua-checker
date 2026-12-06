@@ -151,6 +151,10 @@ export async function reloadDictionaries() {
   return data;
 }
 
+export function exportScanUrl(id: string, format: "xlsx" | "pdf") {
+  return `/api/v1/scans/${id}/export?format=${format}`;
+}
+
 export function openScanStream(id: string, onEvent: (e: any) => void) {
   const es = new EventSource(`/api/v1/scans/${id}/stream`);
   es.onmessage = (ev) => {

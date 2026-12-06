@@ -5,7 +5,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from app.schemas import (
     ScanOut,
     ViolationOut,
 )
+from app.services import export as export_svc
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -111,54 +112,83 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)) -> ScanDeta
     return detail
 
 
+# SQLite не поддерживает COUNT(DISTINCT) OVER — группировка через GROUP BY.
+# «Голые» колонки (word, context, page_url) берутся из произвольной строки
+# группы — это и есть «пример» нарушения.
+_GROUPED_SQL = text(
+    """
+    SELECT v.normal_form, v.violation_type, v.word,
+           MAX(v.confidence) AS confidence, v.norm_ref,
+           v.context, p.url AS page_url,
+           COUNT(*) AS cnt, COUNT(DISTINCT v.page_id) AS pc
+    FROM violations v
+    LEFT JOIN pages p ON p.id = v.page_id
+    WHERE v.scan_id = :sid
+    GROUP BY v.normal_form, v.violation_type
+    ORDER BY cnt DESC, pc DESC
+    LIMIT 1000
+    """
+)
+
+
+async def _grouped_dicts(db: AsyncSession, scan_id: str) -> list[dict]:
+    rows = (await db.execute(_GROUPED_SQL, {"sid": scan_id})).mappings().all()
+    return [
+        {
+            "word": r["word"],
+            "normal_form": r["normal_form"],
+            "violation_type": r["violation_type"],
+            "confidence": r["confidence"],
+            "norm_ref": r["norm_ref"],
+            "count": r["cnt"],
+            "page_count": r["pc"],
+            "example_context": r["context"] or "",
+            "example_url": r["page_url"],
+        }
+        for r in rows
+    ]
+
+
 @router.get("/scans/{scan_id}/grouped", response_model=list[ScanGroupedItem])
 async def get_scan_grouped(scan_id: str, db: AsyncSession = Depends(get_db)) -> list[ScanGroupedItem]:
     """Группировка нарушений силами SQL — без выгрузки всех строк."""
     exists = await db.get(Scan, scan_id)
     if exists is None:
         raise HTTPException(status_code=404, detail="Скан не найден")
+    return [ScanGroupedItem(**g) for g in await _grouped_dicts(db, scan_id)]
 
-    sql = text(
-        """
-        WITH ranked AS (
-            SELECT v.normal_form, v.violation_type, v.word, v.confidence, v.norm_ref,
-                   v.context, v.page_id, p.url AS page_url,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY v.normal_form, v.violation_type ORDER BY v.id
-                   ) AS rn,
-                   COUNT(*) OVER (
-                       PARTITION BY v.normal_form, v.violation_type
-                   ) AS cnt,
-                   COUNT(DISTINCT v.page_id) OVER (
-                       PARTITION BY v.normal_form, v.violation_type
-                   ) AS pc
-            FROM violations v
-            LEFT JOIN pages p ON p.id = v.page_id
-            WHERE v.scan_id = :sid
-        )
-        SELECT normal_form, violation_type, word, confidence, norm_ref,
-               context, page_url, cnt, pc
-        FROM ranked
-        WHERE rn = 1
-        ORDER BY cnt DESC, pc DESC
-        LIMIT 1000
-        """
+
+@router.get("/scans/{scan_id}/export")
+async def export_scan(
+    scan_id: str,
+    db: AsyncSession = Depends(get_db),
+    format: str = Query("xlsx", pattern="^(xlsx|pdf)$"),
+) -> Response:
+    """Экспорт отчёта: xlsx (Excel) или pdf."""
+    scan = await db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Скан не найден")
+
+    grouped = await _grouped_dicts(db, scan_id)
+    rows = export_svc.build_rows(grouped)
+    pages_count = scan.stats.get("pages_processed", 0)
+    total_violations = scan.stats.get("total_violations", 0)
+    slug = scan_id[:8]
+
+    if format == "xlsx":
+        content = export_svc.to_xlsx(scan.url, rows)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ext = "xlsx"
+    else:
+        content = export_svc.to_pdf(scan.url, rows, pages_count, total_violations)
+        media = "application/pdf"
+        ext = "pdf"
+
+    return Response(
+        content=content,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="lingua-report-{slug}.{ext}"'},
     )
-    rows = (await db.execute(sql, {"sid": scan_id})).mappings().all()
-    return [
-        ScanGroupedItem(
-            word=r["word"],
-            normal_form=r["normal_form"],
-            violation_type=r["violation_type"],
-            confidence=r["confidence"],
-            norm_ref=r["norm_ref"],
-            count=r["cnt"],
-            page_count=r["pc"],
-            example_context=r["context"] or "",
-            example_url=r["page_url"],
-        )
-        for r in rows
-    ]
 
 
 @router.get("/scans/{scan_id}/violations", response_model=list[ViolationOut])

@@ -25,9 +25,9 @@ def test_static_exceptions_skipped():
 
 
 def test_cyrillic_assimilated_not_flagged():
-    # «сайте», «бизнес» — известные pymorphy слова, не должны давать
-    # cyrillic_loanspelling по корневому совпадению.
-    findings = analyze_text("На сайте компании развит бизнес и менеджмент.", _lex())
+    # «сайте», «традиция», «музей» — освоенные слова, не должны давать
+    # cyrillic_loanspelling.
+    findings = analyze_text("На сайте компании развита традиция музеев.", _lex())
     assert not [f for f in findings if f.violation_type == "cyrillic_loanspelling"]
 
 

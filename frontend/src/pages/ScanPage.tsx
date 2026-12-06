@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Accordion, Badge, Button, Card, Group, Loader, Stack, Table, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { deleteScan, getScan, openScanStream, pauseScan, resumeScan, scanViolations, stopScan,
+import { deleteScan, exportScanUrl, getScan, openScanStream, pauseScan, resumeScan, scanViolations, stopScan,
   type ScanDetail, type Violation } from "../api";
 
 const TYPE_LABEL: Record<string, string> = {
@@ -79,6 +79,12 @@ export default function ScanPage() {
           {scan.status === "running" && <Button variant="light" onClick={() => act(() => pauseScan(id!))} loading={busy}>Пауза</Button>}
           {scan.status === "paused" && <Button onClick={() => act(() => resumeScan(id!))} loading={busy}>Продолжить</Button>}
           {active && <Button color="red" variant="light" onClick={() => act(() => stopScan(id!))} loading={busy}>Стоп</Button>}
+          {violations.length > 0 && (
+            <>
+              <Button component="a" href={exportScanUrl(id!, "xlsx")} variant="light" color="green">XLSX</Button>
+              <Button component="a" href={exportScanUrl(id!, "pdf")} variant="light" color="red">PDF</Button>
+            </>
+          )}
           <Button variant="subtle" color="red" onClick={async () => {
             if (!confirm("Удалить сканирование и все данные?")) return;
             await deleteScan(id!); nav("/");

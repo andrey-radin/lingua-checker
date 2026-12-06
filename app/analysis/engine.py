@@ -65,6 +65,16 @@ _ANGLO_ROOTS = [
     "онлайн", "оффлайн", "принтер", "монитор", "сайт", "блог",
 ]
 
+# Полностью освоенные заимствования: есть в «Словаре иностранных слов»,
+# но в массовом употреблении не считаются нарушением.
+_ASSIMILATED = {
+    "сайт", "бизнес", "менеджер", "дизайн", "онлайн", "оффлайн",
+    "маркетинг", "тренд", "кейс", "рейтинг", "супер", "гипер",
+    "маркет", "бренд", "контент", "холдинг", "юзер", "стартап",
+    "принтер", "монитор", "блог", "кофе", "кафе", "кино", "радио",
+    "телефон", "компьютер", "факс", "мультфильм",
+}
+
 _ROMAN_RE = re.compile(r"^[IVXLCDM]+$", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 _URL_RE = re.compile(
@@ -155,9 +165,29 @@ def analyze_text(
             continue
 
         in_lexicon = lexicon.contains(nf)
+        in_foreign_dict = lexicon.is_foreign_word(nf)
 
         # --- кириллица ---
         if lang == "ru":
+            if (
+                in_foreign_dict
+                and nf not in _ASSIMILATED
+                and _is_anglicism_cyrillic(nf)
+            ):
+                # Есть в «Словаре иностранных слов» И выглядит как заимствование —
+                # подтверждённый англицизм (традиция/музей не флагаем: корней нет).
+                findings.append(
+                    Finding(
+                        word=raw,
+                        normal_form=nf,
+                        violation_type="cyrillic_loanspelling",
+                        confidence=0.55,
+                        norm_ref=NORM_STATE_LANG,
+                        context=_context_around(text, tok["start"], tok["end"]),
+                        position=tok["start"],
+                    )
+                )
+                continue
             if in_lexicon:
                 continue
             # Имя собственное с заглавной — не нарушение
@@ -195,6 +225,19 @@ def analyze_text(
             continue
 
         # --- латиница ---
+        if in_foreign_dict:
+            findings.append(
+                Finding(
+                    word=raw,
+                    normal_form=nf,
+                    violation_type="foreign_word",
+                    confidence=0.8,
+                    norm_ref=f"{NORM_CONSUMER_INFO}; {NORM_ADVERTISING}",
+                    context=_context_around(text, tok["start"], tok["end"]),
+                    position=tok["start"],
+                )
+            )
+            continue
         if in_lexicon:
             continue
         ctx = _context_around(text, tok["start"], tok["end"])
