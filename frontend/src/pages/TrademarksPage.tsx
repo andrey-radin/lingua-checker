@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import {
   addTrademark, deleteTrademark, listTrademarks, type Trademark,
+  errDetail,
 } from "@/api";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 
@@ -32,7 +33,7 @@ export default function TrademarksPage() {
       toast.success("Товарный знак добавлен");
       refresh();
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка");
+      toast.error(errDetail(e, "Ошибка"));
     }
   };
 

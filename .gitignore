@@ -21,3 +21,5 @@ data/
 .vscode/
 *.log
 .env
+
+scripts/shots/

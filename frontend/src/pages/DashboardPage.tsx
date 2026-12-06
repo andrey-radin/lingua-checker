@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import {
   getStats, listScans, startScan,
   type Scan, type Stats,
+  errDetail,
 } from "@/api";
 import { ACTIVE_STATUSES, SeverityBadge, StatusBadge } from "@/components/ui-bits";
 import { fmtDateShort, fmtNum, hostOf } from "@/lib/format";
@@ -63,7 +64,7 @@ export default function DashboardPage() {
       toast.success("Сканирование запущено");
       nav(`/scan/${s.id}`);
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка запуска");
+      toast.error(errDetail(e, "Ошибка запуска"));
     } finally {
       setBusy(false);
     }

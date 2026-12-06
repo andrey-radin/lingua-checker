@@ -2,6 +2,18 @@ import axios from "axios";
 
 export const api = axios.create({ baseURL: "/api/v1" });
 
+/** Безопасное извлечение detail из axios-ошибки.
+ *  FastAPI при 422 возвращает detail массивом объектов {loc,msg} —
+ *  рендерить его напрямую в toast нельзя (React error #31). */
+export function errDetail(e: unknown, fallback = "Ошибка"): string {
+  const d = (e as any)?.response?.data?.detail;
+  if (typeof d === "string" && d) return d;
+  if (Array.isArray(d) && d.length) {
+    return d.map((x: any) => (typeof x === "string" ? x : x?.msg || JSON.stringify(x))).join("; ");
+  }
+  return fallback;
+}
+
 // --- Сканирования -----------------------------------------------------------
 export interface Scan {
   id: string;

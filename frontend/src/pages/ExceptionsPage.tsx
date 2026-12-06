@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import {
   addException, deleteException, listExceptions, type ExceptionEntry,
+  errDetail,
 } from "@/api";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 
@@ -34,7 +35,7 @@ export default function ExceptionsPage() {
       toast.success("Исключение добавлено");
       refresh();
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка");
+      toast.error(errDetail(e, "Ошибка"));
     }
   };
 

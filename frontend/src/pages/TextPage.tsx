@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { checkText, uploadFile, type TextFinding } from "@/api";
+import { checkText, errDetail, uploadFile, type TextFinding } from "@/api";
 import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
 import { cn } from "@/lib/utils";
 import { fmtNum } from "@/lib/format";
@@ -46,7 +46,7 @@ export default function TextPage() {
       setSelIdx(r.findings.length ? 0 : null);
       if (!r.findings.length) toast.success("Нарушений не найдено");
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка проверки");
+      toast.error(errDetail(e, "Ошибка проверки"));
     } finally {
       setBusy(false);
     }
@@ -62,7 +62,7 @@ export default function TextPage() {
       setSelIdx(r.findings.length ? 0 : null);
       toast.success(`Файл проверен: ${r.findings_count} находок`);
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка файла");
+      toast.error(errDetail(e, "Ошибка файла"));
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";

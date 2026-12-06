@@ -12,6 +12,7 @@ import {
   deleteScan, exportScanUrl, getScan, openScanStream,
   pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
   type ScanDetail, type ScanGroupedItem, type Violation,
+  errDetail,
 } from "@/api";
 import {
   ACTIVE_STATUSES, ConfidenceMeter, LawChips, SeverityBadge, StatusBadge, TypeDot,
@@ -77,7 +78,7 @@ export default function ScanPage() {
       await fn();
       await load();
     } catch (e: any) {
-      toast.error(e?.response?.data?.detail || "Ошибка");
+      toast.error(errDetail(e, "Ошибка"));
     } finally {
       setBusy(false);
     }
