@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  BookOpen, Database, FileSearch, LayoutDashboard, ListChecks, ShieldCheck,
+  BookOpen, Database, FileSearch, LayoutDashboard, ListChecks, Menu, ShieldCheck,
 } from "lucide-react";
 import { listDictionaries, type DictionariesResponse } from "@/api";
 import { cn } from "@/lib/utils";
@@ -58,17 +58,36 @@ function NavSection({ title, items }: { title: string; items: typeof NAV_WORK })
 export default function AppShell() {
   const { pathname } = useLocation();
   const [dicts, setDicts] = useState<DictionariesResponse | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
     listDictionaries().then(setDicts).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    setNavOpen(false);
+  }, [pathname]);
+
   const crumb = CRUMBS.find(([re]) => re.test(pathname))?.[1] ?? "";
 
   return (
     <div className="flex h-screen overflow-hidden">
-      {/* Sidebar */}
-      <aside className="flex w-[228px] shrink-0 flex-col border-r border-border bg-card px-3 py-4">
+      {/* Backdrop для мобильного drawer */}
+      {navOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 md:hidden"
+          onClick={() => setNavOpen(false)}
+        />
+      )}
+
+      {/* Sidebar: на мобильных — выдвижная панель */}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 flex w-[228px] shrink-0 flex-col border-r border-border bg-card px-3 py-4",
+          "transition-transform duration-200 md:static md:z-auto md:translate-x-0",
+          navOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
         <div className="flex items-center gap-2.5 px-2.5 pb-4">
           <div className="flex size-[30px] items-center justify-center rounded-lg bg-gradient-to-br from-primary to-[#9a6dff] text-[15px] font-bold text-white">
             Л
@@ -98,16 +117,25 @@ export default function AppShell() {
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-[52px] shrink-0 items-center justify-between border-b border-border bg-background/85 px-7 backdrop-blur">
-          <div className="text-[13px] text-muted-foreground">
-            {crumb && <b className="font-semibold text-foreground">{crumb}</b>}
+        <header className="sticky top-0 z-10 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 backdrop-blur md:px-7">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:hidden"
+              onClick={() => setNavOpen(true)}
+              aria-label="Меню"
+            >
+              <Menu className="size-5" />
+            </button>
+            <div className="truncate text-[13px] text-muted-foreground">
+              {crumb && <b className="font-semibold text-foreground">{crumb}</b>}
+            </div>
           </div>
-          <span className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground">
+          <span className="hidden shrink-0 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground sm:inline">
             локально · v0.2
           </span>
         </header>
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1180px] px-7 pb-16 pt-6">
+          <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-6 md:px-7">
             <Outlet />
           </div>
         </main>

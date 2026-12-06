@@ -100,14 +100,14 @@ export default function ScanPage() {
   return (
     <div>
       {/* Шапка отчёта */}
-      <div className="mb-2 flex items-start justify-between gap-4">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate font-mono text-[21px] font-semibold tracking-tight">{scan.url}</h1>
           <p className="mt-1 text-[12.5px] text-muted-foreground">
             запущен {fmtDate(scan.created_at)} · depth {scan.max_depth} · до {scan.max_pages} страниц
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {scan.status === "running" && (
             <Button variant="outline" disabled={busy} onClick={() => act(() => pauseScan(id!))}>Пауза</Button>
           )}
@@ -183,9 +183,9 @@ export default function ScanPage() {
 
       {/* Master-detail */}
       {grouped.length > 0 ? (
-        <div className="grid grid-cols-[340px_1fr] items-start gap-3.5">
+        <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[340px_minmax(0,1fr)]">
           <Card className="overflow-hidden p-0">
-            <div className="max-h-[70vh] overflow-y-auto">
+            <div className="max-h-[50vh] overflow-y-auto xl:max-h-[70vh]">
               {grouped.map((g) => {
                 const key = `${g.normal_form}|${g.violation_type}`;
                 const isSel = key === `${selected?.normal_form}|${selected?.violation_type}`;
@@ -232,17 +232,17 @@ export default function ScanPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[200px]">Страница</TableHead>
+                    <TableHead className="w-[160px] sm:w-[200px]">Страница</TableHead>
                     <TableHead>Контекст</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {occurrences.map((v) => (
                     <TableRow key={v.id}>
-                      <TableCell className="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">
+                      <TableCell className="max-w-[140px] truncate font-mono text-[11px] text-muted-foreground sm:max-w-[200px]">
                         {v.page_url || "—"}
                       </TableCell>
-                      <TableCell className="max-w-[520px]">
+                      <TableCell className="max-w-[280px] sm:max-w-[520px]">
                         <ContextWithMark context={v.context} word={v.word} />
                       </TableCell>
                     </TableRow>

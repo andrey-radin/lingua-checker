@@ -81,7 +81,7 @@ export default function DashboardPage() {
         </p>
       </div>
 
-      <div className="mb-5 grid grid-cols-4 gap-3">
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label="Сайтов проверено"
           value={fmtNum(stats?.scans_total ?? 0)}
@@ -105,13 +105,13 @@ export default function DashboardPage() {
         />
       </div>
 
-      <Card className="mb-6 flex items-center gap-2.5 p-3.5">
+      <Card className="mb-6 flex flex-wrap items-center gap-2.5 p-3.5">
         <Input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
           placeholder="https://example.ru — адрес сайта для проверки"
-          className="h-9 flex-1"
+          className="h-9 min-w-[200px] flex-1"
         />
         <Input
           value={maxPages}
@@ -120,10 +120,10 @@ export default function DashboardPage() {
           title="Лимит страниц"
           className="h-9 w-[76px]"
         />
-        <Button onClick={submit} disabled={busy || !url.trim()}>
+        <Button onClick={submit} disabled={busy || !url.trim()} className="max-sm:w-full">
           {busy ? "Запуск…" : "Запустить скан"}
         </Button>
-        <Button variant="outline" asChild>
+        <Button variant="outline" asChild className="max-sm:w-full">
           <Link to="/text">Проверить текст</Link>
         </Button>
       </Card>
@@ -137,10 +137,10 @@ export default function DashboardPage() {
             <TableRow>
               <TableHead>Сайт</TableHead>
               <TableHead>Статус</TableHead>
-              <TableHead className="w-[130px]">Прогресс</TableHead>
-              <TableHead className="text-right">Страниц</TableHead>
+              <TableHead className="hidden w-[110px] sm:table-cell">Прогресс</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">Страниц</TableHead>
               <TableHead className="text-right">Находок</TableHead>
-              <TableHead>Запущен</TableHead>
+              <TableHead className="hidden text-muted-foreground lg:table-cell">Запущен</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -161,19 +161,19 @@ export default function DashboardPage() {
                     </div>
                   </TableCell>
                   <TableCell><StatusBadge status={s.status} /></TableCell>
-                  <TableCell>
+                  <TableCell className="hidden sm:table-cell">
                     <Progress
                       value={s.status === "completed" ? 100 : pct}
                       className="h-1"
                     />
                   </TableCell>
-                  <TableCell className="text-right tabular-nums text-muted-foreground">
+                  <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
                     {pages} / {s.max_pages}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {s.stats?.total_violations ?? 0}
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{fmtDateShort(s.created_at)}</TableCell>
+                  <TableCell className="hidden text-muted-foreground lg:table-cell">{fmtDateShort(s.created_at)}</TableCell>
                 </TableRow>
               );
             })}

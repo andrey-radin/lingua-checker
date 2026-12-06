@@ -81,7 +81,7 @@ export function ConfidenceMeter({ value, className }: { value: number; className
 // --- Страница -----------------------------------------------------------------
 export function PageHeader({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-5 flex items-start justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         {sub && <p className="mt-1 text-[13px] text-muted-foreground">{sub}</p>}

@@ -45,7 +45,7 @@ export default function DictionariesPage() {
         <Skeleton className="h-64 w-full" />
       ) : (
         <>
-          <div className="mb-5 grid grid-cols-3 gap-3">
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Card className="p-4">
               <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Словарей</div>
               <div className="text-[26px] font-semibold tabular-nums">{data.dictionaries.length}</div>

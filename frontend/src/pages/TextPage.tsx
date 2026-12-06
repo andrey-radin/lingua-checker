@@ -109,7 +109,7 @@ export default function TextPage() {
           placeholder="Вставьте текст для проверки…"
           className="min-h-[190px] resize-y border-0 bg-transparent p-0 text-[14px] leading-[1.7] shadow-none focus-visible:ring-0"
         />
-        <div className="mt-2.5 flex items-center justify-between border-t border-border pt-3.5">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
           <div className="flex items-center gap-2 text-xs">
             {findings && (
               <>
@@ -138,7 +138,7 @@ export default function TextPage() {
       </Card>
 
       {findings !== null && (
-        <div className="grid grid-cols-[1fr_300px] items-start gap-3.5">
+        <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_300px]">
           <Card className="p-5">
             <div className="mb-3 text-[13.5px] font-semibold">
               Результат: {findings.length === 0
@@ -175,7 +175,7 @@ export default function TextPage() {
           </Card>
 
           {/* Инспектор */}
-          <div className="sticky top-[66px]">
+          <div className="xl:sticky xl:top-[66px]">
             <Card className="p-4">
               {selected ? (
                 <>
