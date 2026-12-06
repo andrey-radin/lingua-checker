@@ -1,0 +1,150 @@
+"""Pydantic-схемы API."""
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, HttpUrl
+
+
+# --- Сканирование -----------------------------------------------------------
+class ScanCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+    max_depth: int = Field(default=2, ge=0, le=5)
+    max_pages: int = Field(default=100, ge=1, le=500)
+
+
+class ScanOut(BaseModel):
+    id: str
+    url: str
+    status: str
+    max_depth: int
+    max_pages: int
+    stats: dict
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class PageOut(BaseModel):
+    id: str
+    url: str
+    depth: int
+    status: str
+    violations_count: int = 0
+    text_length: int = 0
+    skipped_reason: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+ViolationType = Literal[
+    "foreign_word",
+    "cyrillic_loanspelling",
+    "unrecognized_word",
+    "possible_trademark",
+]
+
+
+class ViolationOut(BaseModel):
+    id: str
+    word: str
+    normal_form: str
+    violation_type: str
+    confidence: float
+    norm_ref: str | None
+    context: str
+    page_url: str | None = None
+    count: int = 1  # в grouped-выдаче
+
+    model_config = {"from_attributes": True}
+
+
+class ScanDetail(ScanOut):
+    pages: list[PageOut] = []
+
+
+class ScanGroupedItem(BaseModel):
+    word: str
+    normal_form: str
+    violation_type: str
+    confidence: float
+    norm_ref: str | None
+    count: int
+    page_count: int
+    example_context: str
+    example_url: str | None
+
+
+# --- Проверка текста --------------------------------------------------------
+class CheckTextRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1_000_000)
+
+
+class TextFindingOut(BaseModel):
+    word: str
+    normal_form: str
+    violation_type: str
+    confidence: float
+    norm_ref: str | None
+    context: str
+
+
+class CheckTextResponse(BaseModel):
+    findings: list[TextFindingOut]
+    total_tokens: int
+    findings_count: int
+
+
+# --- Справочники ------------------------------------------------------------
+class TrademarkIn(BaseModel):
+    word: str = Field(min_length=1, max_length=200)
+    note: str | None = None
+
+
+class TrademarkOut(BaseModel):
+    id: str
+    word: str
+    normal_form: str
+    note: str | None
+
+    model_config = {"from_attributes": True}
+
+
+class ExceptionIn(BaseModel):
+    word: str = Field(min_length=1, max_length=200)
+
+
+class ExceptionOut(BaseModel):
+    id: str
+    word: str
+
+    model_config = {"from_attributes": True}
+
+
+class DictionaryInfo(BaseModel):
+    name: str
+    version: str
+    source: str
+    word_count: int
+
+    model_config = {"from_attributes": True}
+
+
+class DictionariesResponse(BaseModel):
+    dictionaries: list[DictionaryInfo]
+    lexicon_total: int
+
+
+# --- Задачи -----------------------------------------------------------------
+class JobOut(BaseModel):
+    id: str
+    type: str
+    status: str
+    progress: dict
+    error: str | None
+    result_ref: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
