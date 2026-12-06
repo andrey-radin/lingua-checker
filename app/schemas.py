@@ -88,12 +88,15 @@ class TextFindingOut(BaseModel):
     confidence: float
     norm_ref: str | None
     context: str
+    start: int = 0  # позиция в исходном тексте (символы)
+    end: int = 0
 
 
 class CheckTextResponse(BaseModel):
     findings: list[TextFindingOut]
     total_tokens: int
     findings_count: int
+    text: str = ""  # исходный текст (для аннотированной разметки на фронте)
 
 
 # --- Справочники ------------------------------------------------------------
@@ -134,6 +137,25 @@ class DictionaryInfo(BaseModel):
 class DictionariesResponse(BaseModel):
     dictionaries: list[DictionaryInfo]
     lexicon_total: int
+
+
+class TopFinding(BaseModel):
+    word: str
+    normal_form: str
+    violation_type: str
+    count: int
+    scans: int
+
+
+class StatsOut(BaseModel):
+    scans_total: int
+    scans_active: int
+    pages_total: int
+    violations_total: int
+    chars_analyzed: int
+    dictionaries_total: int
+    lexicon_total: int
+    top_findings: list[TopFinding]
 
 
 # --- Задачи -----------------------------------------------------------------

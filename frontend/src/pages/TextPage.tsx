@@ -1,28 +1,55 @@
-import { useState } from "react";
-import { Button, Card, FileButton, Group, Stack, Table, Text, Textarea, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { checkText, uploadFile, type TextFinding } from "../api";
+import { useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
+import { checkText, uploadFile, type TextFinding } from "@/api";
+import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
+import { cn } from "@/lib/utils";
+import { fmtNum } from "@/lib/format";
 
-const TYPE_LABEL: Record<string, string> = {
-  foreign_word: "Иностранное слово",
-  possible_trademark: "Возможный ТЗ",
-  foreign_phrase: "Иностранное выражение",
-};
+interface Segment {
+  text: string;
+  finding?: TextFinding;
+}
+
+function buildSegments(text: string, findings: TextFinding[]): Segment[] {
+  const sorted = [...findings].sort((a, b) => a.start - b.start);
+  const segs: Segment[] = [];
+  let pos = 0;
+  for (const f of sorted) {
+    if (f.start < pos || f.end <= f.start || f.end > text.length) continue;
+    if (f.start > pos) segs.push({ text: text.slice(pos, f.start) });
+    segs.push({ text: text.slice(f.start, f.end), finding: f });
+    pos = f.end;
+  }
+  if (pos < text.length) segs.push({ text: text.slice(pos) });
+  return segs;
+}
 
 export default function TextPage() {
   const [text, setText] = useState("");
+  const [resultText, setResultText] = useState("");
   const [findings, setFindings] = useState<TextFinding[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selIdx, setSelIdx] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const run = async () => {
-    if (!text.trim()) return;
+  const run = async (t?: string) => {
+    const value = (t ?? text).trim();
+    if (!value) return;
     setBusy(true);
     try {
-      const r = await checkText(text);
+      const r = await checkText(value);
+      setResultText(r.text || value);
       setFindings(r.findings);
+      setSelIdx(r.findings.length ? 0 : null);
+      if (!r.findings.length) toast.success("Нарушений не найдено");
     } catch (e: any) {
-      notifications.show({ message: e?.response?.data?.detail || "Ошибка", color: "red" });
-    } finally { setBusy(false); }
+      toast.error(e?.response?.data?.detail || "Ошибка проверки");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const onFile = async (f: File | null) => {
@@ -30,54 +57,179 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await uploadFile(f);
+      setResultText(r.text);
       setFindings(r.findings);
-      notifications.show({ message: `Файл проверен: ${r.findings_count} находок`, color: "green" });
+      setSelIdx(r.findings.length ? 0 : null);
+      toast.success(`Файл проверен: ${r.findings_count} находок`);
     } catch (e: any) {
-      notifications.show({ message: e?.response?.data?.detail || "Ошибка файла", color: "red" });
-    } finally { setBusy(false); }
+      toast.error(e?.response?.data?.detail || "Ошибка файла");
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
   };
 
+  const segments = useMemo(
+    () => (resultText && findings ? buildSegments(resultText, findings) : []),
+    [resultText, findings],
+  );
+
+  // индекс выбранной находки в плоском списке findings
+  const selected = selIdx !== null ? findings?.[selIdx] ?? null : null;
+
+  // сгруппированный список для инспектора
+  const grouped = useMemo(() => {
+    if (!findings) return [];
+    const m = new Map<string, { finding: TextFinding; count: number }>();
+    for (const f of findings) {
+      const k = `${f.normal_form}|${f.violation_type}`;
+      const cur = m.get(k);
+      if (cur) cur.count += 1;
+      else m.set(k, { finding: f, count: 1 });
+    }
+    return [...m.values()].sort((a, b) => b.count - a.count);
+  }, [findings]);
+
+  const badCount = findings?.filter((f) => f.violation_type !== "possible_trademark" && f.violation_type !== "unrecognized_word").length ?? 0;
+  const tmCount = findings?.filter((f) => f.violation_type === "possible_trademark").length ?? 0;
+
   return (
-    <Stack>
-      <Title order={2}>Проверка текста и файлов</Title>
-      <Card withBorder>
-        <Stack>
-          <Textarea label="Текст для проверки" placeholder="Вставьте текст…" minRows={8}
-            value={text} onChange={(e) => setText(e.currentTarget.value)} />
-          <Group>
-            <Button onClick={run} loading={busy}>Проверить текст</Button>
-            <FileButton onChange={onFile} accept=".txt,.docx,.pdf">
-              {(props) => <Button {...props} variant="light">Загрузить файл</Button>}
-            </FileButton>
-          </Group>
-        </Stack>
+    <div>
+      <div className="mb-5">
+        <h1 className="text-xl font-semibold tracking-tight">Проверка текста</h1>
+        <p className="mt-1 text-[13px] text-muted-foreground">
+          Вставьте текст или загрузите файл (.txt, .docx, .pdf) — находки подсветятся прямо в тексте
+        </p>
+      </div>
+
+      <Card className="mb-3.5 p-5">
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Вставьте текст для проверки…"
+          className="min-h-[190px] resize-y border-0 bg-transparent p-0 text-[14px] leading-[1.7] shadow-none focus-visible:ring-0"
+        />
+        <div className="mt-2.5 flex items-center justify-between border-t border-border pt-3.5">
+          <div className="flex items-center gap-2 text-xs">
+            {findings && (
+              <>
+                {badCount > 0 && <span className="rounded-full border border-bad/40 bg-bad/10 px-2 py-0.5 text-bad">{badCount} иностр.</span>}
+                {tmCount > 0 && <span className="rounded-full border border-tm/40 bg-tm/10 px-2 py-0.5 text-tm">{tmCount} возможных ТЗ</span>}
+                {findings.length === 0 && <span className="text-ok">чисто</span>}
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".txt,.docx,.pdf"
+              className="hidden"
+              onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+            />
+            <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
+              Загрузить файл
+            </Button>
+            <Button onClick={() => run()} disabled={busy || !text.trim()}>
+              {busy ? "Проверка…" : "Проверить текст"}
+            </Button>
+          </div>
+        </div>
       </Card>
 
-      {findings && (
-        <Card withBorder>
-          <Title order={3} mb="sm">Результат: {findings.length} находок</Title>
-          {findings.length === 0
-            ? <Text c="green">Нарушений не найдено.</Text>
-            : (
-              <Table striped>
-                <Table.Thead><Table.Tr>
-                  <Table.Th>Слово / выражение</Table.Th><Table.Th>Тип</Table.Th>
-                  <Table.Th>Контекст</Table.Th><Table.Th>Уверенность</Table.Th>
-                </Table.Tr></Table.Thead>
-                <Table.Tbody>
-                  {findings.map((f, i) => (
-                    <Table.Tr key={i}>
-                      <Table.Td><Text fw={600}>{f.word}{f.normal_form && f.normal_form !== f.word ? <Text span size="xs" c="dimmed"> ({f.normal_form})</Text> : null}</Text></Table.Td>
-                      <Table.Td>{TYPE_LABEL[f.violation_type] || f.violation_type}</Table.Td>
-                      <Table.Td><Text size="sm" lineClamp={2} maw={500}>{f.context}</Text></Table.Td>
-                      <Table.Td>{Math.round(f.confidence * 100)}%</Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
+      {findings !== null && (
+        <div className="grid grid-cols-[1fr_300px] items-start gap-3.5">
+          <Card className="p-5">
+            <div className="mb-3 text-[13.5px] font-semibold">
+              Результат: {findings.length === 0
+                ? "нарушений не найдено"
+                : `${fmtNum(findings.length)} находок в ${fmtNum(findings.length ? new Set(findings.map((f) => f.normal_form)).size : 0)} словах`}
+            </div>
+            {findings.length === 0 ? (
+              <p className="text-sm text-ok">Текст соответствует требованиям — иностранных слов без кириллического сопровождения не обнаружено.</p>
+            ) : (
+              <div className="text-[14.5px] leading-[1.85]">
+                {segments.map((seg, i) =>
+                  seg.finding ? (
+                    <mark
+                      key={i}
+                      data-idx={findings.indexOf(seg.finding)}
+                      onClick={() => setSelIdx(findings.indexOf(seg.finding!))}
+                      className={cn(
+                        "cursor-pointer rounded-[3px] border-b-2 bg-transparent px-px text-inherit transition-colors",
+                        seg.finding.violation_type === "possible_trademark" || seg.finding.violation_type === "unrecognized_word"
+                          ? "border-tm hover:bg-tm/10"
+                          : "border-bad hover:bg-bad/10",
+                        selected === seg.finding && "bg-bad/15 outline outline-1 outline-bad",
+                        selected === seg.finding && (seg.finding.violation_type === "possible_trademark" || seg.finding.violation_type === "unrecognized_word") && "bg-tm/15 outline-tm",
+                      )}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={i}>{seg.text}</span>
+                  ),
+                )}
+              </div>
             )}
-        </Card>
+          </Card>
+
+          {/* Инспектор */}
+          <div className="sticky top-[66px]">
+            <Card className="p-4">
+              {selected ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[15px] font-semibold">{selected.word}</span>
+                    <SeverityBadge type={selected.violation_type} />
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    норм. форма: <span className="font-mono">{selected.normal_form}</span>
+                  </div>
+                  <div className="my-2.5 space-y-1 border-y border-dashed border-border py-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">уверенность</span>
+                      <b className="font-medium text-foreground">{Math.round(selected.confidence * 100)}%</b>
+                    </div>
+                  </div>
+                  <div className="mb-1 text-xs text-muted-foreground">правовое основание</div>
+                  <LawChips normRef={selected.norm_ref} />
+                  <div className="mt-3 rounded-md bg-muted p-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                    «{selected.context}»
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Кликните по подсвеченному слову в тексте, чтобы увидеть разбор.
+                </p>
+              )}
+
+              {grouped.length > 1 && (
+                <div className="mt-3.5 border-t border-border pt-2">
+                  {grouped.map((g) => {
+                    const idx = findings.indexOf(g.finding);
+                    return (
+                      <button
+                        key={`${g.finding.normal_form}|${g.finding.violation_type}`}
+                        onClick={() => setSelIdx(idx)}
+                        className={cn(
+                          "flex w-full items-center gap-2 border-b border-border py-2 text-left text-[12.5px] last:border-0",
+                          "hover:text-primary",
+                          selIdx === idx && "text-primary",
+                        )}
+                      >
+                        <TypeDot type={g.finding.violation_type} />
+                        <span className="font-mono font-medium">{g.finding.word}</span>
+                        <span className="ml-auto text-[11.5px] text-muted-foreground">×{g.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          </div>
+        </div>
       )}
-    </Stack>
+    </div>
   );
 }

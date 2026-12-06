@@ -1,162 +1,321 @@
-import { useEffect, useMemo, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { Accordion, Badge, Button, Card, Group, Loader, Stack, Table, Text, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { deleteScan, exportScanUrl, getScan, openScanStream, pauseScan, resumeScan, scanViolations, stopScan,
-  type ScanDetail, type Violation } from "../api";
-
-const TYPE_LABEL: Record<string, string> = {
-  foreign_word: "Иностранное слово",
-  possible_trademark: "Возможный товарный знак",
-  foreign_phrase: "Иностранное выражение",
-};
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
+import { toast } from "sonner";
+import {
+  deleteScan, exportScanUrl, getScan, openScanStream,
+  pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
+  type ScanDetail, type ScanGroupedItem, type Violation,
+} from "@/api";
+import {
+  ACTIVE_STATUSES, ConfidenceMeter, LawChips, SeverityBadge, StatusBadge, TypeDot,
+} from "@/components/ui-bits";
+import { cn } from "@/lib/utils";
+import { fmtDate, fmtNum } from "@/lib/format";
 
 export default function ScanPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const [scan, setScan] = useState<ScanDetail | null>(null);
+  const [grouped, setGrouped] = useState<ScanGroupedItem[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
+  const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!id) return;
     try {
       const s = await getScan(id);
-      setScan({
-        ...s,
-        pages_crawled: s.stats?.pages_processed ?? 0,
-        violations_count: s.stats?.total_violations ?? 0,
-        current_url: s.stats?.last_url,
-      } as ScanDetail & Record<string, any>);
-      if (s.status === "completed" || s.status === "stopped" || s.status === "paused") {
-        setViolations(await scanViolations(id));
+      setScan(s);
+      const done = ["completed", "stopped", "paused", "failed"].includes(s.status);
+      if (done) {
+        const [g, v] = await Promise.all([scanGrouped(id), scanViolations(id)]);
+        setGrouped(g);
+        setViolations(v);
       }
     } catch { /* ignore */ }
-  };
+  }, [id]);
 
   useEffect(() => {
     load();
     if (!id) return;
     const es = openScanStream(id, (e) => {
-      setScan((prev) => prev ? { ...prev, ...e } : prev);
+      setScan((prev) => (prev ? { ...prev, ...e } : prev));
       if (["completed", "failed", "stopped", "paused"].includes(e.status)) {
         es.close();
         load();
       }
     });
     return () => es.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, load]);
 
-  const grouped = useMemo(() => {
-    const m = new Map<string, Violation[]>();
-    for (const v of violations) {
-      const k = v.normal_form || v.word.toLowerCase();
-      if (!m.has(k)) m.set(k, []);
-      m.get(k)!.push(v);
-    }
-    return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
-  }, [violations]);
+  const selected = useMemo(
+    () => grouped.find((g) => `${g.normal_form}|${g.violation_type}` === sel) ?? grouped[0] ?? null,
+    [grouped, sel],
+  );
+  useEffect(() => {
+    if (!sel && grouped.length) setSel(`${grouped[0].normal_form}|${grouped[0].violation_type}`);
+  }, [grouped, sel]);
 
-  const act = async (fn: () => Promise<any>) => {
+  const occurrences = useMemo(
+    () =>
+      violations
+        .filter((v) => v.normal_form === selected?.normal_form && v.violation_type === selected?.violation_type)
+        .slice(0, 50),
+    [violations, selected],
+  );
+
+  const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
-    try { await fn(); await load(); } catch (e: any) {
-      notifications.show({ message: e?.response?.data?.detail || "Ошибка", color: "red" });
-    } finally { setBusy(false); }
+    try {
+      await fn();
+      await load();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail || "Ошибка");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  if (!scan) return <Loader />;
-  const active = scan.status === "running" || scan.status === "queued";
+  if (!scan) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-96" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  const active = ACTIVE_STATUSES.includes(scan.status);
+  const pagesDone = scan.stats?.pages_processed ?? 0;
+  const totalViol = scan.stats?.total_violations ?? 0;
 
   return (
-    <Stack>
-      <Group justify="space-between">
-        <div>
-          <Title order={2} lineClamp={1}>{scan.url}</Title>
-          <Text size="sm" c="dimmed">{scan.status} · страниц: {(scan as any).pages_crawled ?? scan.stats?.pages_processed ?? 0} · нарушений: {(scan as any).violations_count ?? scan.stats?.total_violations ?? 0}</Text>
+    <div>
+      {/* Шапка отчёта */}
+      <div className="mb-2 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate font-mono text-[21px] font-semibold tracking-tight">{scan.url}</h1>
+          <p className="mt-1 text-[12.5px] text-muted-foreground">
+            запущен {fmtDate(scan.created_at)} · depth {scan.max_depth} · до {scan.max_pages} страниц
+          </p>
         </div>
-        <Group>
-          {scan.status === "running" && <Button variant="light" onClick={() => act(() => pauseScan(id!))} loading={busy}>Пауза</Button>}
-          {scan.status === "paused" && <Button onClick={() => act(() => resumeScan(id!))} loading={busy}>Продолжить</Button>}
-          {active && <Button color="red" variant="light" onClick={() => act(() => stopScan(id!))} loading={busy}>Стоп</Button>}
-          {violations.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2">
+          {scan.status === "running" && (
+            <Button variant="outline" disabled={busy} onClick={() => act(() => pauseScan(id!))}>Пауза</Button>
+          )}
+          {scan.status === "paused" && (
+            <Button disabled={busy} onClick={() => act(() => resumeScan(id!))}>Продолжить</Button>
+          )}
+          {active && scan.status !== "paused" && (
+            <Button variant="outline" disabled={busy} onClick={() => act(() => stopScan(id!))}>Стоп</Button>
+          )}
+          {scan.status === "paused" && (
+            <Button variant="outline" disabled={busy} onClick={() => act(() => stopScan(id!))}>Стоп</Button>
+          )}
+          {grouped.length > 0 && (
             <>
-              <Button component="a" href={exportScanUrl(id!, "xlsx")} variant="light" color="green">XLSX</Button>
-              <Button component="a" href={exportScanUrl(id!, "pdf")} variant="light" color="red">PDF</Button>
+              <Button variant="outline" asChild>
+                <a href={exportScanUrl(id!, "xlsx")}>XLSX</a>
+              </Button>
+              <Button variant="outline" asChild>
+                <a href={exportScanUrl(id!, "pdf")}>PDF</a>
+              </Button>
             </>
           )}
-          <Button variant="subtle" color="red" onClick={async () => {
-            if (!confirm("Удалить сканирование и все данные?")) return;
-            await deleteScan(id!); nav("/");
-          }}>Удалить</Button>
-        </Group>
-      </Group>
+          <Button
+            variant="outline"
+            className="text-bad hover:text-bad"
+            onClick={async () => {
+              if (!confirm("Удалить сканирование и все его данные?")) return;
+              await deleteScan(id!);
+              nav("/");
+            }}
+          >
+            Удалить
+          </Button>
+        </div>
+      </div>
 
-      {(scan as any).current_url && active && (
-        <Card withBorder><Text size="sm" c="dimmed">Текущая страница: {(scan as any).current_url}</Text></Card>
-      )}
-      {(scan as any).error && <Card withBorder><Text c="red" size="sm">{(scan as any).error}</Text></Card>}
+      {/* Мета-чипы */}
+      <div className="mb-5 mt-3 flex flex-wrap gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+          <StatusBadge status={scan.status} className="border-0 bg-transparent px-0" />
+        </span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+          страниц: <b className="font-semibold text-foreground tabular-nums">{pagesDone} / {scan.max_pages}</b>
+        </span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+          слов: <b className="font-semibold text-foreground tabular-nums">{fmtNum(Math.round((scan.stats?.chars_analyzed ?? 0) / 6) || 0)}</b>
+        </span>
+        <span className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+          находок: <b className="font-semibold text-bad tabular-nums">{totalViol}</b>
+        </span>
+        {scan.stats?.last_url && active && (
+          <span className="max-w-[420px] truncate rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+            {scan.stats.last_url}
+          </span>
+        )}
+      </div>
 
-      {violations.length > 0 && (
-        <>
-          <Title order={3}>Найденные слова и выражения ({violations.length})</Title>
-          <Accordion variant="separated">
-            {grouped.map(([key, items]) => {
-              const first = items[0];
-              return (
-                <Accordion.Item key={key} value={key}>
-                  <Accordion.Control>
-                    <Group gap="sm">
-                      <Text fw={600}>{first.word}</Text>
-                      {first.normal_form && first.normal_form !== first.word && <Text size="sm" c="dimmed">({first.normal_form})</Text>}
-                      <Badge size="sm" variant="light">{TYPE_LABEL[first.violation_type] || first.violation_type}</Badge>
-                      <Badge size="sm" color={first.confidence >= 0.6 ? "orange" : "gray"}>{Math.round(first.confidence * 100)}%</Badge>
-                      <Text size="sm" c="dimmed">×{items.length}</Text>
-                    </Group>
-                  </Accordion.Control>
-                  <Accordion.Panel>
-                    <Table striped>
-                      <Table.Thead><Table.Tr>
-                        <Table.Th>Страница</Table.Th><Table.Th>Контекст</Table.Th><Table.Th>Тип</Table.Th>
-                      </Table.Tr></Table.Thead>
-                      <Table.Tbody>
-                        {items.slice(0, 50).map((v) => (
-                          <Table.Tr key={v.id}>
-                            <Table.Td><Text size="xs" lineClamp={1} maw={280}>{v.page_url || "—"}</Text></Table.Td>
-                            <Table.Td><Text size="sm" lineClamp={2} maw={500}>{v.context}</Text></Table.Td>
-                            <Table.Td><Badge size="xs" variant="outline">{TYPE_LABEL[v.violation_type] || v.violation_type}</Badge></Table.Td>
-                          </Table.Tr>
-                        ))}
-                      </Table.Tbody>
-                    </Table>
-                    {items.length > 50 && <Text size="xs" c="dimmed" mt="xs">Показаны первые 50 из {items.length}</Text>}
-                  </Accordion.Panel>
-                </Accordion.Item>
-              );
-            })}
-          </Accordion>
-        </>
+      {scan.stats?.error && (
+        <Card className="mb-4 border-bad/30 bg-bad/5 p-3.5 text-[13px] text-bad">
+          {scan.stats.error}
+        </Card>
       )}
 
-      {scan.pages && scan.pages.length > 0 && (
+      {active && (
+        <Card className="mb-4 p-3.5">
+          <div className="mb-1.5 flex justify-between text-xs text-muted-foreground">
+            <span>идёт сканирование…</span>
+            <span className="tabular-nums">{pagesDone} / {scan.max_pages} стр.</span>
+          </div>
+          <Progress value={Math.min(100, (pagesDone / Math.max(1, scan.max_pages)) * 100)} className="h-1.5" />
+        </Card>
+      )}
+
+      {/* Master-detail */}
+      {grouped.length > 0 ? (
+        <div className="grid grid-cols-[340px_1fr] items-start gap-3.5">
+          <Card className="overflow-hidden p-0">
+            <div className="max-h-[70vh] overflow-y-auto">
+              {grouped.map((g) => {
+                const key = `${g.normal_form}|${g.violation_type}`;
+                const isSel = key === `${selected?.normal_form}|${selected?.violation_type}`;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => setSel(key)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 border-b border-border px-4 py-2.5 text-left transition-colors last:border-0",
+                      "hover:bg-accent",
+                      isSel && "bg-primary/10 shadow-[inset_2px_0_0_var(--primary)]",
+                    )}
+                  >
+                    <TypeDot type={g.violation_type} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-semibold">{g.word}</span>
+                      {g.normal_form !== g.word && (
+                        <span className="font-mono text-[11px] text-muted-foreground">{g.normal_form}</span>
+                      )}
+                    </span>
+                    <span className="text-xs tabular-nums text-muted-foreground">×{g.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+
+          {selected && (
+            <Card className="p-5">
+              <div className="mb-1 flex flex-wrap items-baseline gap-2.5">
+                <span className="text-[17px] font-semibold">{selected.word}</span>
+                {selected.normal_form !== selected.word && (
+                  <span className="font-mono text-xs text-muted-foreground">норм. форма: {selected.normal_form}</span>
+                )}
+                <SeverityBadge type={selected.violation_type} />
+                <ConfidenceMeter value={selected.confidence} />
+              </div>
+              <div className="mb-3.5 text-xs text-muted-foreground">
+                найдено на {selected.page_count} стр. · {selected.count} вхождений
+              </div>
+              <div className="mb-4">
+                <LawChips normRef={selected.norm_ref} />
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[200px]">Страница</TableHead>
+                    <TableHead>Контекст</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {occurrences.map((v) => (
+                    <TableRow key={v.id}>
+                      <TableCell className="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">
+                        {v.page_url || "—"}
+                      </TableCell>
+                      <TableCell className="max-w-[520px]">
+                        <ContextWithMark context={v.context} word={v.word} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!occurrences.length && (
+                    <TableRow>
+                      <TableCell colSpan={2} className="py-6 text-center text-muted-foreground">
+                        Вхождения не загружены
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+              {selected.count > occurrences.length && (
+                <div className="mt-2.5 text-xs text-muted-foreground">
+                  показано {occurrences.length} из {selected.count}
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      ) : !active ? (
+        <Card>
+          <div className="py-10 text-center text-sm text-muted-foreground">
+            {totalViol === 0 ? "Нарушений не найдено" : "Загрузка находок…"}
+          </div>
+        </Card>
+      ) : null}
+
+      {/* Страницы */}
+      {scan.pages.length > 0 && (
         <>
-          <Title order={3}>Обработанные страницы ({scan.pages.length})</Title>
-          <Card withBorder padding={0}>
-            <Table striped>
-              <Table.Thead><Table.Tr><Table.Th>URL</Table.Th><Table.Th>Статус</Table.Th><Table.Th>Нарушений</Table.Th></Table.Tr></Table.Thead>
-              <Table.Tbody>
+          <h2 className="mb-3 mt-7 text-[14.5px] font-semibold">
+            Обработанные страницы <span className="font-normal text-muted-foreground">({scan.pages.length})</span>
+          </h2>
+          <Card className="max-h-[420px] overflow-auto p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>URL</TableHead>
+                  <TableHead>Глубина</TableHead>
+                  <TableHead>Статус</TableHead>
+                  <TableHead className="text-right">Находок</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {scan.pages.map((p) => (
-                  <Table.Tr key={p.id}>
-                    <Table.Td><Text size="xs" lineClamp={1} maw={360}>{p.url}</Text></Table.Td>
-                    <Table.Td><Text size="xs">{p.status}</Text></Table.Td>
-                    <Table.Td>{p.violations_count || "—"}</Table.Td>
-                  </Table.Tr>
+                  <TableRow key={p.id}>
+                    <TableCell className="max-w-[460px] truncate font-mono text-[11.5px]">{p.url}</TableCell>
+                    <TableCell className="text-muted-foreground">{p.depth}</TableCell>
+                    <TableCell className="text-muted-foreground">{p.status}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {p.violations_count || "—"}
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </Table.Tbody>
+              </TableBody>
             </Table>
           </Card>
         </>
       )}
-    </Stack>
+    </div>
+  );
+}
+
+function ContextWithMark({ context, word }: { context: string; word: string }) {
+  const idx = context.toLowerCase().indexOf(word.toLowerCase());
+  if (idx < 0) return <span className="line-clamp-2 text-[13px] text-muted-foreground">{context}</span>;
+  return (
+    <span className="line-clamp-2 text-[13px] text-muted-foreground">
+      {context.slice(0, idx)}
+      <mark className="rounded bg-bad/15 px-0.5 font-semibold text-bad">{context.slice(idx, idx + word.length)}</mark>
+      {context.slice(idx + word.length)}
+    </span>
   );
 }

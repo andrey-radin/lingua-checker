@@ -25,7 +25,7 @@ async def get_lexicon(session: AsyncSession = Depends(get_db)) -> Lexicon:
     return await _get_lexicon(session)
 
 
-def _to_response(findings, total: int) -> CheckTextResponse:
+def _to_response(findings, total: int, text: str) -> CheckTextResponse:
     return CheckTextResponse(
         findings=[
             TextFindingOut(
@@ -35,11 +35,14 @@ def _to_response(findings, total: int) -> CheckTextResponse:
                 confidence=round(f.confidence, 3),
                 norm_ref=f.norm_ref,
                 context=f.context,
+                start=f.position,
+                end=f.position + len(f.word),
             )
             for f in findings
         ],
         total_tokens=total,
         findings_count=len(findings),
+        text=text,
     )
 
 
@@ -49,7 +52,7 @@ async def check_text_endpoint(
     lexicon: Lexicon = Depends(get_lexicon),
 ) -> CheckTextResponse:
     findings, total = await check_text(body.text, lexicon)
-    return _to_response(findings, total)
+    return _to_response(findings, total, body.text)
 
 
 @router.post("/check_text/upload", response_model=CheckTextResponse)
@@ -74,4 +77,4 @@ async def check_text_upload(
     if not text.strip():
         raise HTTPException(status_code=422, detail="Не удалось извлечь текст из файла")
     findings, total = await check_text(text, lexicon)
-    return _to_response(findings, total)
+    return _to_response(findings, total, text)

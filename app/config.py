@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # Безопасность: один пользователь, локальный инструмент
     admin_token: str = ""  # пусто = без auth (локальный режим)
 
+    # Порт API (8000 часто занят другими проектами — 8010 свободен)
+    port: int = 8010
+
     # Лимиты сканирования
     max_depth_limit: int = 5
     max_pages_limit: int = 500

@@ -21,12 +21,12 @@ cd frontend && npm install && npm run build && cd ..
 start.bat
 ```
 
-Открыть http://127.0.0.1:8000
+Открыть http://127.0.0.1:8010
 
 Ручной запуск:
 
 ```bat
-.venv\Scripts\python run.py          :: API на :8000
+.venv\Scripts\python run.py          :: API на :8010 (порт в app/config.py)
 .venv\Scripts\python -m app.worker   :: воркер сканирований
 ```
 
@@ -49,7 +49,7 @@ start.bat
 ## Архитектура
 
 ```
-React SPA (Vite + Mantine) ──► FastAPI (REST + SSE) ──► SQLite (WAL)
+React SPA (Vite + Tailwind v4 + shadcn/ui) ──► FastAPI (REST + SSE) ──► SQLite (WAL)
                                      ▲                      ▲
                               worker-процесс ── Scrapling ──┘
                               (очередь jobs в той же БД)

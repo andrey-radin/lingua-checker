@@ -2,6 +2,7 @@ import axios from "axios";
 
 export const api = axios.create({ baseURL: "/api/v1" });
 
+// --- Сканирования -----------------------------------------------------------
 export interface Scan {
   id: string;
   url: string;
@@ -39,36 +40,16 @@ export interface Violation {
   page_url?: string | null;
 }
 
-export interface TextFinding {
+export interface ScanGroupedItem {
   word: string;
   normal_form: string;
   violation_type: string;
   confidence: number;
   norm_ref?: string | null;
-  context: string;
-}
-
-export interface CheckTextResponse {
-  findings: TextFinding[];
-  total_tokens: number;
-  findings_count: number;
-}
-
-export interface ExceptionEntry {
-  id: string;
-  word: string;
-}
-
-export interface DictInfo {
-  name: string;
-  version: string;
-  source: string;
-  word_count: number;
-}
-
-export interface DictionariesResponse {
-  dictionaries: DictInfo[];
-  lexicon_total: number;
+  count: number;
+  page_count: number;
+  example_context: string;
+  example_url?: string | null;
 }
 
 export async function startScan(url: string, max_pages = 50, max_depth = 2) {
@@ -111,8 +92,40 @@ export async function scanViolations(id: string) {
 }
 
 export async function scanGrouped(id: string) {
-  const { data } = await api.get<any[]>(`/scans/${id}/grouped`);
+  const { data } = await api.get<ScanGroupedItem[]>(`/scans/${id}/grouped`);
   return data;
+}
+
+export function exportScanUrl(id: string, format: "xlsx" | "pdf") {
+  return `/api/v1/scans/${id}/export?format=${format}`;
+}
+
+export function openScanStream(id: string, onEvent: (e: any) => void) {
+  const es = new EventSource(`/api/v1/scans/${id}/stream`);
+  es.onmessage = (ev) => {
+    try { onEvent(JSON.parse(ev.data)); } catch { /* ignore */ }
+  };
+  es.onerror = () => es.close();
+  return es;
+}
+
+// --- Проверка текста ---------------------------------------------------------
+export interface TextFinding {
+  word: string;
+  normal_form: string;
+  violation_type: string;
+  confidence: number;
+  norm_ref?: string | null;
+  context: string;
+  start: number;
+  end: number;
+}
+
+export interface CheckTextResponse {
+  findings: TextFinding[];
+  total_tokens: number;
+  findings_count: number;
+  text: string;
 }
 
 export async function checkText(text: string) {
@@ -124,6 +137,55 @@ export async function uploadFile(file: File) {
   const fd = new FormData();
   fd.append("file", file);
   const { data } = await api.post<CheckTextResponse>("/check_text/upload", fd);
+  return data;
+}
+
+// --- Справочники -------------------------------------------------------------
+export interface ExceptionEntry {
+  id: string;
+  word: string;
+}
+
+export interface Trademark {
+  id: string;
+  word: string;
+  normal_form: string;
+  note?: string | null;
+}
+
+export interface DictInfo {
+  name: string;
+  version: string;
+  source: string;
+  word_count: number;
+}
+
+export interface DictionariesResponse {
+  dictionaries: DictInfo[];
+  lexicon_total: number;
+}
+
+export interface TopFinding {
+  word: string;
+  normal_form: string;
+  violation_type: string;
+  count: number;
+  scans: number;
+}
+
+export interface Stats {
+  scans_total: number;
+  scans_active: number;
+  pages_total: number;
+  violations_total: number;
+  chars_analyzed: number;
+  dictionaries_total: number;
+  lexicon_total: number;
+  top_findings: TopFinding[];
+}
+
+export async function getStats() {
+  const { data } = await api.get<Stats>("/stats");
   return data;
 }
 
@@ -141,6 +203,20 @@ export async function deleteException(id: string) {
   await api.delete(`/references/exceptions/${id}`);
 }
 
+export async function listTrademarks() {
+  const { data } = await api.get<Trademark[]>("/references/trademarks");
+  return data;
+}
+
+export async function addTrademark(word: string, note?: string) {
+  const { data } = await api.post<Trademark>("/references/trademarks", { word, note });
+  return data;
+}
+
+export async function deleteTrademark(id: string) {
+  await api.delete(`/references/trademarks/${id}`);
+}
+
 export async function listDictionaries() {
   const { data } = await api.get<DictionariesResponse>("/dictionaries");
   return data;
@@ -149,17 +225,4 @@ export async function listDictionaries() {
 export async function reloadDictionaries() {
   const { data } = await api.post("/dictionaries/reload");
   return data;
-}
-
-export function exportScanUrl(id: string, format: "xlsx" | "pdf") {
-  return `/api/v1/scans/${id}/export?format=${format}`;
-}
-
-export function openScanStream(id: string, onEvent: (e: any) => void) {
-  const es = new EventSource(`/api/v1/scans/${id}/stream`);
-  es.onmessage = (ev) => {
-    try { onEvent(JSON.parse(ev.data)); } catch { /* ignore */ }
-  };
-  es.onerror = () => es.close();
-  return es;
 }

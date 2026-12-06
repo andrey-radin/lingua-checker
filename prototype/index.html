@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LinguaChecker — прототип</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0b0c0f;
+  --bg-panel: #101216;
+  --bg-raised: #15181e;
+  --bg-hover: #1a1d24;
+  --border: #23262f;
+  --border-strong: #2e323d;
+  --text: #e8eaf0;
+  --text-2: #a7adba;
+  --text-3: #6b7280;
+  --accent: #6d7cff;
+  --accent-soft: rgba(109,124,255,.12);
+  --accent-border: rgba(109,124,255,.35);
+  --ok: #3ecf8e;
+  --ok-soft: rgba(62,207,142,.12);
+  --warn: #f5b83d;
+  --warn-soft: rgba(245,184,61,.12);
+  --bad: #f26d6d;
+  --bad-soft: rgba(242,109,109,.12);
+  --tm: #f0a35e;
+  --tm-soft: rgba(240,163,94,.12);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); }
+
+/* ============ LAYOUT ============ */
+.shell { display: flex; height: 100vh; }
+.sidebar {
+  width: 228px; flex-shrink: 0;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  padding: 18px 12px;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
+.brand-mark {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: linear-gradient(135deg, #6d7cff, #9a6dff);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 15px; color: #fff;
+}
+.brand-name { font-weight: 600; font-size: 14px; letter-spacing: -.2px; }
+.brand-sub { font-size: 10.5px; color: var(--text-3); margin-top: 1px; }
+
+.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); padding: 14px 10px 6px; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  color: var(--text-2); text-decoration: none; font-size: 13.5px; font-weight: 500;
+  cursor: pointer; border: none; background: none; width: 100%; text-align: left;
+  font-family: var(--font);
+}
+.nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: .8; }
+.nav-item:hover { background: var(--bg-hover); color: var(--text); }
+.nav-item.active { background: var(--accent-soft); color: var(--accent); }
+.nav-item.active svg { opacity: 1; }
+
+.sidebar-foot { margin-top: auto; padding: 12px 10px 4px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.foot-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3); }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(62,207,142,.6); }
+.dot.busy { background: var(--warn); }
+
+.main { flex: 1; overflow-y: auto; }
+.topbar {
+  height: 52px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 28px; position: sticky; top: 0; z-index: 10;
+  background: rgba(11,12,15,.85); backdrop-filter: blur(8px);
+}
+.crumb { font-size: 13px; color: var(--text-3); }
+.crumb b { color: var(--text); font-weight: 600; }
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+
+.page { padding: 26px 28px 60px; max-width: 1180px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.page-title { font-size: 20px; font-weight: 650; letter-spacing: -.3px; }
+.page-sub { font-size: 13px; color: var(--text-3); margin-top: 3px; }
+
+/* ============ PRIMITIVES ============ */
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.card-pad { padding: 18px 20px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--font); font-size: 13px; font-weight: 550;
+  padding: 8px 14px; border-radius: var(--radius-sm);
+  border: 1px solid transparent; cursor: pointer;
+  transition: background .12s, border-color .12s;
+  white-space: nowrap;
+}
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover { background: #5d6bf0; }
+.btn-ghost { background: transparent; border-color: var(--border-strong); color: var(--text-2); }
+.btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
+.btn-danger { background: transparent; border-color: var(--border-strong); color: var(--bad); }
+.btn-danger:hover { background: var(--bad-soft); }
+.btn svg { width: 14px; height: 14px; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 550;
+  padding: 3px 9px; border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2); background: var(--bg-raised);
+  white-space: nowrap;
+}
+.badge .dot { width: 6px; height: 6px; }
+.badge.ok { color: var(--ok); border-color: rgba(62,207,142,.3); background: var(--ok-soft); }
+.badge.warn { color: var(--warn); border-color: rgba(245,184,61,.3); background: var(--warn-soft); }
+.badge.bad { color: var(--bad); border-color: rgba(242,109,109,.3); background: var(--bad-soft); }
+.badge.accent { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.badge.tm { color: var(--tm); border-color: rgba(240,163,94,.3); background: var(--tm-soft); }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: var(--mono); font-size: 11px;
+  padding: 2px 7px; border-radius: 4px;
+  background: var(--bg-raised); border: 1px solid var(--border);
+  color: var(--text-2);
+}
+.chip.law { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+
+.mono { font-family: var(--mono); }
+.dim { color: var(--text-3); }
+.small { font-size: 12px; }
+
+/* ============ DASHBOARD ============ */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+.stat { padding: 16px 18px; }
+.stat-label { font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+.stat-value { font-size: 26px; font-weight: 650; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.stat-hint { font-size: 11.5px; color: var(--text-3); margin-top: 4px; }
+.stat-value.warn-c { color: var(--warn); }
+.stat-value.bad-c { color: var(--bad); }
+
+.launch { display: flex; align-items: center; gap: 10px; padding: 14px 16px; margin-bottom: 24px; }
+.launch input {
+  flex: 1; background: var(--bg-raised); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); color: var(--text);
+  font-family: var(--font); font-size: 13.5px; padding: 9px 13px; outline: none;
+}
+.launch input:focus { border-color: var(--accent-border); }
+.launch input::placeholder { color: var(--text-3); }
+
+.section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 26px 0 12px; }
+.section-title { font-size: 14.5px; font-weight: 600; }
+.section-link { font-size: 12.5px; color: var(--accent); cursor: pointer; text-decoration: none; }
+
+table.grid { width: 100%; border-collapse: collapse; }
+table.grid th {
+  text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--text-3); font-weight: 550;
+  padding: 10px 16px; border-bottom: 1px solid var(--border);
+}
+table.grid td { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+table.grid tr:last-child td { border-bottom: none; }
+table.grid tbody tr { cursor: pointer; transition: background .1s; }
+table.grid tbody tr:hover { background: var(--bg-hover); }
+.domain { font-weight: 550; }
+.domain-sub { font-size: 11.5px; color: var(--text-3); font-family: var(--mono); }
+.num { font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+/* progress bar */
+.pbar { height: 4px; background: var(--bg-raised); border-radius: 3px; overflow: hidden; min-width: 90px; }
+.pbar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.pbar.done i { background: var(--ok); }
+
+/* ============ SCAN REPORT ============ */
+.report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.report-url { font-size: 21px; font-weight: 650; letter-spacing: -.3px; font-family: var(--mono); }
+.meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
+.meta-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-2);
+  padding: 5px 11px; border-radius: 20px;
+  background: var(--bg-panel); border: 1px solid var(--border);
+}
+.meta-chip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.report-grid { display: grid; grid-template-columns: 340px 1fr; gap: 14px; align-items: start; }
+
+.find-list { display: flex; flex-direction: column; }
+.find-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 16px; border-bottom: 1px solid var(--border);
+  cursor: pointer; transition: background .1s;
+}
+.find-item:last-child { border-bottom: none; }
+.find-item:hover { background: var(--bg-hover); }
+.find-item.sel { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.find-word { font-weight: 600; font-size: 13.5px; }
+.find-word .nf { font-weight: 400; font-size: 11.5px; color: var(--text-3); font-family: var(--mono); margin-left: 6px; }
+.find-count { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.find-type { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.find-type.foreign { background: var(--bad); }
+.find-type.tm { background: var(--tm); }
+
+.detail-card { padding: 20px 22px; }
+.detail-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+.detail-word { font-size: 17px; font-weight: 650; }
+.detail-nf { font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+.detail-sub { font-size: 12.5px; color: var(--text-3); margin-bottom: 14px; }
+.law-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
+
+.conf-meter { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
+.conf-meter .track { width: 56px; height: 4px; background: var(--bg-raised); border-radius: 3px; overflow: hidden; }
+.conf-meter .fill { height: 100%; background: var(--warn); }
+.conf-meter .fill.hi { background: var(--ok); }
+
+.occ-table { width: 100%; border-collapse: collapse; }
+.occ-table th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); font-weight: 550; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.occ-table td { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; vertical-align: top; }
+.occ-table tr:last-child td { border-bottom: none; }
+.occ-ctx { color: var(--text-2); max-width: 460px; }
+.occ-ctx mark { background: var(--bad-soft); color: var(--bad); border-radius: 3px; padding: 0 2px; font-weight: 600; }
+.occ-url { font-family: var(--mono); font-size: 11px; color: var(--text-3); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ============ TEXT CHECK ============ */
+.text-grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+.editor-card { padding: 20px 22px; }
+.editor-card textarea {
+  width: 100%; min-height: 190px; resize: vertical;
+  background: transparent; border: none; outline: none;
+  color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.7;
+}
+.editor-card textarea::placeholder { color: var(--text-3); }
+.editor-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.editor-meta { font-size: 12px; color: var(--text-3); }
+
+.annotated { font-size: 14.5px; line-height: 1.85; color: var(--text); }
+.annotated mark {
+  background: transparent; cursor: pointer; border-radius: 3px; padding: 0 1px;
+  border-bottom: 2px solid var(--bad); color: inherit;
+  transition: background .1s;
+}
+.annotated mark:hover { background: var(--bad-soft); }
+.annotated mark.tm { border-bottom-color: var(--tm); }
+.annotated mark.sel { background: var(--bad-soft); outline: 1px solid var(--bad); }
+.annotated mark.sel.tm { background: var(--tm-soft); outline-color: var(--tm); }
+
+.inspector { position: sticky; top: 66px; }
+.inspector .card-pad { padding: 16px 18px; }
+.insp-word { font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.insp-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-3); padding: 5px 0; border-bottom: 1px dashed var(--border); }
+.insp-row b { color: var(--text-2); font-weight: 550; }
+.insp-ctx { font-size: 12.5px; color: var(--text-2); background: var(--bg-raised); border-radius: var(--radius-sm); padding: 10px 12px; margin: 12px 0; line-height: 1.6; }
+.insp-ctx mark { background: var(--bad-soft); color: var(--bad); border-radius: 3px; padding: 0 2px; font-weight: 600; }
+.findings-mini { margin-top: 14px; display: flex; flex-direction: column; }
+.findings-mini .fi {
+  display: flex; align-items: center; gap: 8px; padding: 8px 0;
+  border-bottom: 1px solid var(--border); cursor: pointer; font-size: 12.5px;
+}
+.findings-mini .fi:last-child { border-bottom: none; }
+.findings-mini .fi:hover { color: var(--accent); }
+.findings-mini .fi .cnt { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
+
+/* scrollbars */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-track { background: transparent; }
+
+.view { display: none; }
+.view.active { display: block; }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">Л</div>
+      <div>
+        <div class="brand-name">LinguaChecker</div>
+        <div class="brand-sub">проверка по 168-ФЗ</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">Работа</div>
+      <button class="nav-item active" data-view="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        Дашборд
+      </button>
+      <button class="nav-item" data-view="scan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        Скан сайта
+      </button>
+      <button class="nav-item" data-view="text">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5h16v2M9 20h6M12 5v15"/></svg>
+        Текст и файлы
+      </button>
+      <div class="nav-label">Справочники</div>
+      <button class="nav-item" data-view="dicts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
+        Словари
+      </button>
+      <button class="nav-item" data-view="exceptions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+        Исключения
+      </button>
+      <button class="nav-item" data-view="trademarks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        Товарные знаки
+      </button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="foot-row"><span class="dot ok"></span>Лексикон: 167 429 форм</div>
+      <div class="foot-row"><span class="dot ok"></span>13 словарей · 302 539 записей</div>
+      <div class="foot-row"><span class="dot busy"></span>Worker: сканирует example-shop.ru</div>
+    </div>
+  </aside>
+
+  <!-- ============ MAIN ============ -->
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb" id="crumb"><b>Дашборд</b></div>
+      <div class="topbar-right">
+        <span class="badge"><span class="dot ok"></span>локально · v0.2-proto</span>
+      </div>
+    </div>
+
+    <!-- ======== VIEW: DASHBOARD ======== -->
+    <section class="page view active" id="view-dashboard">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Дашборд</div>
+          <div class="page-sub">Сводка по проверкам языкового compliance · воскресенье, 6 декабря</div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="card stat">
+          <div class="stat-label">Сайтов проверено</div>
+          <div class="stat-value">14</div>
+          <div class="stat-hint">за всё время · 2 в работе</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label">Страниц обработано</div>
+          <div class="stat-value">2 318</div>
+          <div class="stat-hint">≈ 41k слов проанализировано</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label">Находок</div>
+          <div class="stat-value bad-c">486</div>
+          <div class="stat-hint">341 иностранное слово · 145 возможных ТЗ</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label">База знаний</div>
+          <div class="stat-value">13</div>
+          <div class="stat-hint">официальных словарей · 302 539 записей</div>
+        </div>
+      </div>
+
+      <div class="card launch">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input placeholder="https://example.ru — вставьте адрес сайта для проверки">
+        <button class="btn btn-primary">Запустить скан</button>
+        <button class="btn btn-ghost">Проверить текст</button>
+      </div>
+
+      <div class="section-head">
+        <div class="section-title">Последние сканирования</div>
+        <a class="section-link" data-view="scan">Открыть отчёт →</a>
+      </div>
+      <div class="card">
+        <table class="grid">
+          <thead><tr>
+            <th>Сайт</th><th>Статус</th><th style="width:140px">Прогресс</th>
+            <th>Страниц</th><th>Находок</th><th>Запущен</th>
+          </tr></thead>
+          <tbody>
+            <tr data-goto-scan>
+              <td><div class="domain">example-shop.ru</div><div class="domain-sub">/catalog · depth 3</div></td>
+              <td><span class="badge warn"><span class="dot busy"></span>сканируется</span></td>
+              <td><div class="pbar"><i style="width:62%"></i></div></td>
+              <td class="num">54 / 86</td>
+              <td class="num">112</td>
+              <td class="dim small">сегодня, 20:41</td>
+            </tr>
+            <tr data-goto-scan>
+              <td><div class="domain">cbr.ru</div><div class="domain-sub">/press · depth 2</div></td>
+              <td><span class="badge ok"><span class="dot ok"></span>завершён</span></td>
+              <td><div class="pbar done"><i style="width:100%"></i></div></td>
+              <td class="num">17 / 17</td>
+              <td class="num">20</td>
+              <td class="dim small">сегодня, 19:02</td>
+            </tr>
+            <tr data-goto-scan>
+              <td><div class="domain">coffee-point.ru</div><div class="domain-sub">/menu · depth 2</div></td>
+              <td><span class="badge ok"><span class="dot ok"></span>завершён</span></td>
+              <td><div class="pbar done"><i style="width:100%"></i></div></td>
+              <td class="num">9 / 9</td>
+              <td class="num">31</td>
+              <td class="dim small">вчера, 18:20</td>
+            </tr>
+            <tr data-goto-scan>
+              <td><div class="domain">hotel-lv.ru</div><div class="domain-sub">depth 4</div></td>
+              <td><span class="badge"><span class="dot" style="background:var(--text-3)"></span>остановлен</span></td>
+              <td><div class="pbar"><i style="width:34%"></i></div></td>
+              <td class="num">41 / 120</td>
+              <td class="num">58</td>
+              <td class="dim small">5 дек, 14:11</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="section-head">
+        <div class="section-title">Топ повторяющихся находок</div>
+      </div>
+      <div class="card">
+        <table class="grid">
+          <thead><tr><th>Слово / выражение</th><th>Тип</th><th>Сайтов</th><th>Всего</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono" style="font-weight:600">checkout</span></td><td><span class="badge bad">иностр. слово</span></td><td class="num">3</td><td class="num">47</td></tr>
+            <tr><td><span class="mono" style="font-weight:600">delivery</span></td><td><span class="badge bad">иностр. слово</span></td><td class="num">3</td><td class="num">38</td></tr>
+            <tr><td><span class="mono" style="font-weight:600">premium</span></td><td><span class="badge tm">возможный ТЗ</span></td><td class="num">2</td><td class="num">21</td></tr>
+            <tr><td><span class="mono" style="font-weight:600">smartwatch</span></td><td><span class="badge bad">иностр. слово</span></td><td class="num">2</td><td class="num">19</td></tr>
+            <tr><td><span class="mono" style="font-weight:600">offline</span></td><td><span class="badge bad">иностр. слово</span></td><td class="num">2</td><td class="num">15</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ======== VIEW: SCAN REPORT ======== -->
+    <section class="page view" id="view-scan">
+      <div class="report-head">
+        <div>
+          <div class="report-url">example-shop.ru</div>
+          <div class="page-sub" style="margin-top:4px">сканирование от 6 декабря, 19:02 · depth 3 · 86 страниц</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost">⏸ Пауза</button>
+          <button class="btn btn-ghost">■ Стоп</button>
+          <button class="btn btn-ghost">XLSX</button>
+          <button class="btn btn-ghost">PDF</button>
+          <button class="btn btn-danger">Удалить</button>
+        </div>
+      </div>
+
+      <div class="meta-row">
+        <span class="meta-chip"><span class="dot ok"></span> <b>завершён</b></span>
+        <span class="meta-chip">страниц: <b>86 / 86</b></span>
+        <span class="meta-chip">слов проанализировано: <b>148 203</b></span>
+        <span class="meta-chip">находок: <b style="color:var(--bad)">212</b></span>
+        <span class="meta-chip">длительность: <b>4 мин 12 с</b></span>
+      </div>
+
+      <div class="report-grid">
+        <!-- grouped findings -->
+        <div class="card find-list">
+          <div class="find-item sel" data-word="checkout">
+            <span class="find-type foreign"></span>
+            <span class="find-word">checkout<span class="nf">checkout</span></span>
+            <span class="find-count">×12</span>
+          </div>
+          <div class="find-item" data-word="delivery">
+            <span class="find-type foreign"></span>
+            <span class="find-word">delivery<span class="nf">delivery</span></span>
+            <span class="find-count">×9</span>
+          </div>
+          <div class="find-item" data-word="smartwatch">
+            <span class="find-type foreign"></span>
+            <span class="find-word">smartwatch<span class="nf">smartwatch</span></span>
+            <span class="find-count">×7</span>
+          </div>
+          <div class="find-item" data-word="premium">
+            <span class="find-type tm"></span>
+            <span class="find-word">Premium<span class="nf">premium</span></span>
+            <span class="find-count">×6</span>
+          </div>
+          <div class="find-item" data-word="offline">
+            <span class="find-type foreign"></span>
+            <span class="find-word">offline<span class="nf">offline</span></span>
+            <span class="find-count">×5</span>
+          </div>
+          <div class="find-item" data-word="franchise">
+            <span class="find-type foreign"></span>
+            <span class="find-word">franchise<span class="nf">franchise</span></span>
+            <span class="find-count">×4</span>
+          </div>
+          <div class="find-item" data-word="boutique">
+            <span class="find-type tm"></span>
+            <span class="find-word">Boutique<span class="nf">boutique</span></span>
+            <span class="find-count">×3</span>
+          </div>
+          <div class="find-item" data-word="vip">
+            <span class="find-type tm"></span>
+            <span class="find-word">VIP<span class="nf">vip</span></span>
+            <span class="find-count">×2</span>
+          </div>
+        </div>
+
+        <!-- detail -->
+        <div class="card detail-card">
+          <div class="detail-head">
+            <span class="detail-word">checkout</span>
+            <span class="detail-nf mono">норм. форма: checkout</span>
+            <span class="badge bad">иностранное слово</span>
+            <span class="conf-meter"><span class="track"><span class="fill" style="width:60%"></span></span>уверенность 60%</span>
+          </div>
+          <div class="detail-sub">Найдено на 8 страницах · 12 вхождений</div>
+
+          <div class="law-row">
+            <span class="chip law">ст. 10.1 Закона о защите прав потребителей</span>
+            <span class="chip law">ст. 5 ч. 5 ФЗ «О рекламе» (38-ФЗ)</span>
+            <span class="chip">Словарь иностранных слов</span>
+          </div>
+
+          <table class="occ-table">
+            <thead><tr><th style="width:190px">Страница</th><th>Контекст</th></tr></thead>
+            <tbody>
+              <tr>
+                <td class="occ-url">example-shop.ru/cart</td>
+                <td class="occ-ctx">Перейдите к <mark>checkout</mark> и подтвердите заказ. Доставка по всей России.</td>
+              </tr>
+              <tr>
+                <td class="occ-url">example-shop.ru/checkout</td>
+                <td class="occ-ctx">Страница <mark>checkout</mark>: введите данные для оформления покупки.</td>
+              </tr>
+              <tr>
+                <td class="occ-url">example-shop.ru/help/delivery</td>
+                <td class="occ-ctx">Оплата при получении доступна на этапе <mark>checkout</mark>.</td>
+              </tr>
+              <tr>
+                <td class="occ-url">example-shop.ru/catalog/shoes</td>
+                <td class="occ-ctx">Кнопка «Buy now» перенаправляет на <mark>checkout</mark>.</td>
+              </tr>
+              <tr>
+                <td class="occ-url">example-shop.ru/promo/sale</td>
+                <td class="occ-ctx">Успейте оформить <mark>checkout</mark> до конца акции.</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="small dim" style="margin-top:10px">Показано 5 из 12 вхождений</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== VIEW: TEXT CHECK ======== -->
+    <section class="page view" id="view-text">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Проверка текста</div>
+          <div class="page-sub">Вставьте текст или загрузите файл (.txt, .docx, .pdf) — находки подсветятся прямо в тексте</div>
+        </div>
+      </div>
+
+      <div class="text-grid">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="card editor-card">
+            <textarea placeholder="Вставьте текст для проверки…">Приглашаем вас в наш новый boutique в центре города. Здесь вы найдёте premium коллекцию, а также уникальные товары от worldwide брендов. Оформляйте checkout онлайн — доставка по всей России за 1–2 дня. Для постоянных клиентов действует программа loyalty с кешбэком до 10%.</textarea>
+            <div class="editor-foot">
+              <div class="editor-meta"><span class="badge bad">4 иностр. слова</span> <span class="badge tm" style="margin-left:6px">3 возможных ТЗ</span></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-ghost">Загрузить файл</button>
+                <button class="btn btn-primary">Проверить текст</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card editor-card">
+            <div class="section-title" style="margin-bottom:12px">Результат: текст с разметкой</div>
+            <div class="annotated">
+              Приглашаем вас в наш новый <mark data-w="boutique" class="tm">boutique</mark> в центре города. Здесь вы найдёте <mark data-w="premium" class="tm">premium</mark> коллекцию, а также уникальные товары от <mark data-w="worldwide">worldwide</mark> брендов. Оформляйте <mark data-w="checkout">checkout</mark> онлайн — доставка по всей России за 1–2 дня. Для постоянных клиентов действует программа <mark data-w="loyalty">loyalty</mark> с кешбэком до 10%. Все цены указаны в рублях, <mark data-w="sale">sale</mark> до −50% на второй товар.
+            </div>
+          </div>
+        </div>
+
+        <!-- inspector -->
+        <div class="inspector">
+          <div class="card">
+            <div class="card-pad">
+              <div class="insp-word"><span id="insp-word">checkout</span> <span class="badge bad" id="insp-type">иностр. слово</span></div>
+              <div class="small dim" style="margin:2px 0 10px">норм. форма: <span class="mono" id="insp-nf">checkout</span></div>
+              <div class="insp-row"><span>уверенность</span><b id="insp-conf">60%</b></div>
+              <div class="insp-row"><span>основание</span></div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 4px">
+                <span class="chip law">ст. 10.1 ЗоЗПП</span>
+                <span class="chip law">38-ФЗ ст. 5</span>
+              </div>
+              <div class="insp-row"><span>источник</span><b>Словарь иностранных слов</b></div>
+              <div class="insp-ctx">«Оформляйте <mark>checkout</mark> онлайн — доставка по всей России за 1–2 дня»</div>
+              <div class="small dim">Кликните по подсвеченному слову в тексте, чтобы увидеть разбор.</div>
+
+              <div class="findings-mini">
+                <div class="fi" data-w="worldwide"><span class="find-type foreign"></span>worldwide<span class="cnt">×2</span></div>
+                <div class="fi" data-w="checkout"><span class="find-type foreign"></span>checkout<span class="cnt">×1</span></div>
+                <div class="fi" data-w="loyalty"><span class="find-type foreign"></span>loyalty<span class="cnt">×1</span></div>
+                <div class="fi" data-w="sale"><span class="find-type tm"></span>sale<span class="cnt">×1</span></div>
+                <div class="fi" data-w="boutique"><span class="find-type tm"></span>boutique<span class="cnt">×1</span></div>
+                <div class="fi" data-w="premium"><span class="find-type tm"></span>premium<span class="cnt">×1</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== VIEW: DICTS ======== -->
+    <section class="page view" id="view-dicts">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Нормативные словари</div>
+          <div class="page-sub">Официальные словари ИРЯ РАН · Распоряжения №1102-р, №757-р, №1406-р</div>
+        </div>
+        <button class="btn btn-ghost">Перезагрузить лексикон</button>
+      </div>
+      <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+        <div class="card stat"><div class="stat-label">Словарей</div><div class="stat-value">13</div><div class="stat-hint">нормативных + справочных</div></div>
+        <div class="card stat"><div class="stat-label">Записей в БД</div><div class="stat-value">302 539</div><div class="stat-hint">LexiconEntry</div></div>
+        <div class="card stat"><div class="stat-label">Нормальных форм</div><div class="stat-value">167 429</div><div class="stat-hint">после дедупликации</div></div>
+      </div>
+      <div class="card">
+        <table class="grid">
+          <thead><tr><th>Словарь</th><th>Записей</th><th>Тип</th><th>Источник</th></tr></thead>
+          <tbody>
+            <tr><td><b>Орфографический</b></td><td class="num">156 230</td><td><span class="badge">орфография</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Орфоэпический</b></td><td class="num">38 833</td><td><span class="badge">произношение</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Толковый (ч. 1, А–Н)</b></td><td class="num">12 325</td><td><span class="badge">толкование</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Толковый (ч. 2, О–Я)</b></td><td class="num">10 887</td><td><span class="badge">толкование</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b style="color:var(--bad)">Словарь иностранных слов</b></td><td class="num">14 945</td><td><span class="badge bad">foreign</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Синонимы</b></td><td class="num">19 753</td><td><span class="badge">лексика</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Аббревиатуры</b></td><td class="num">26 567</td><td><span class="badge">лексика</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Топонимы</b></td><td class="num">9 496</td><td><span class="badge">топонимика</span></td><td class="dim small">ruslang.ru</td></tr>
+            <tr><td><b>Антонимы · Паронимы · Сокращения · Омонимы · Фразеологический</b></td><td class="num">12 503</td><td><span class="badge">лексика</span></td><td class="dim small">ruslang.ru</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ======== VIEW: EXCEPTIONS ======== -->
+    <section class="page view" id="view-exceptions">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Исключения</div>
+          <div class="page-sub">Слова из этого списка не считаются нарушениями — бренды, внутренние термины</div>
+        </div>
+        <button class="btn btn-primary">+ Добавить слово</button>
+      </div>
+      <div class="card">
+        <table class="grid">
+          <thead><tr><th>Слово</th><th>Норм. форма</th><th>Добавлено</th><th></th></tr></thead>
+          <tbody>
+            <tr><td class="mono" style="font-weight:600">melkom</td><td class="mono dim">—</td><td class="dim small">02.12.2026</td><td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px">Удалить</button></td></tr>
+            <tr><td class="mono" style="font-weight:600">текат</td><td class="mono dim">—</td><td class="dim small">28.11.2026</td><td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px">Удалить</button></td></tr>
+            <tr><td class="mono" style="font-weight:600">souz-tehnik</td><td class="mono dim">—</td><td class="dim small">15.11.2026</td><td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px">Удалить</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card card-pad" style="margin-top:14px">
+        <div class="section-title" style="margin-bottom:6px">Товарные знаки</div>
+        <div class="page-sub" style="margin-bottom:12px">Составные выражения и зарегистрированные ТЗ — на отдельной странице «Товарные знаки».</div>
+        <button class="btn btn-ghost">Перейти к товарным знакам →</button>
+      </div>
+    </section>
+
+    <!-- ======== VIEW: TRADEMARKS ======== -->
+    <section class="page view" id="view-trademarks">
+      <div class="page-head">
+        <div>
+          <div class="page-title">Товарные знаки</div>
+          <div class="page-sub">Зарегистрированные обозначения — не считаются нарушениями</div>
+        </div>
+        <button class="btn btn-primary">+ Добавить ТЗ</button>
+      </div>
+      <div class="card">
+        <table class="grid">
+          <thead><tr><th>Обозначение</th><th>Владелец</th><th>Статус</th><th>Действует до</th><th></th></tr></thead>
+          <tbody>
+            <tr><td class="mono" style="font-weight:600">Melkom</td><td>ООО «Мелком»</td><td><span class="badge ok">действует</span></td><td class="dim small">2031</td><td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px">Удалить</button></td></tr>
+            <tr><td class="mono" style="font-weight:600">Союз-Техник</td><td>АО «СТ»</td><td><span class="badge ok">действует</span></td><td class="dim small">2029</td><td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px">Удалить</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<script>
+// view switching
+const views = document.querySelectorAll('.view');
+const navItems = document.querySelectorAll('.nav-item');
+const crumbs = {
+  dashboard: '<b>Дашборд</b>',
+  scan: '<b>Скан сайта</b> / example-shop.ru',
+  text: '<b>Текст и файлы</b>',
+  dicts: '<b>Справочники</b> / Словари',
+  exceptions: '<b>Справочники</b> / Исключения',
+  trademarks: '<b>Справочники</b> / Товарные знаки',
+};
+function show(view) {
+  views.forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
+  navItems.forEach(n => n.classList.toggle('active', n.dataset.view === view));
+  document.getElementById('crumb').innerHTML = crumbs[view] || '';
+}
+navItems.forEach(n => n.addEventListener('click', () => show(n.dataset.view)));
+document.querySelectorAll('[data-goto-scan]').forEach(el => el.addEventListener('click', () => show('scan')));
+document.querySelectorAll('.section-link[data-view]').forEach(el => el.addEventListener('click', () => show(el.dataset.view)));
+
+// find-item selection (visual only)
+document.querySelectorAll('.find-item').forEach(el => el.addEventListener('click', () => {
+  document.querySelectorAll('.find-item').forEach(i => i.classList.remove('sel'));
+  el.classList.add('sel');
+}));
+
+// text inspector
+const inspData = {
+  checkout:  { word:'checkout',  type:'иностр. слово', badge:'bad', nf:'checkout', conf:'60%',
+    ctx:'«Оформляйте <mark>checkout</mark> онлайн — доставка по всей России за 1–2 дня»' },
+  worldwide: { word:'worldwide', type:'иностр. слово', badge:'bad', nf:'worldwide', conf:'55%',
+    ctx:'«уникальные товары от <mark>worldwide</mark> брендов»' },
+  loyalty:   { word:'loyalty',   type:'иностр. слово', badge:'bad', nf:'loyalty',   conf:'55%',
+    ctx:'«программа <mark>loyalty</mark> с кешбэком до 10%»' },
+  sale:      { word:'sale',      type:'возможный ТЗ', badge:'tm',  nf:'sale',      conf:'45%',
+    ctx:'«<mark>sale</mark> до −50% на второй товар» — возможно, часть фирменного обозначения' },
+  boutique:  { word:'boutique',  type:'возможный ТЗ', badge:'tm',  nf:'boutique',  conf:'50%',
+    ctx:'«наш новый <mark>boutique</mark> в центре города» — может быть частью названия' },
+  premium:   { word:'premium',   type:'возможный ТЗ', badge:'tm',  nf:'premium',   conf:'45%',
+    ctx:'«<mark>premium</mark> коллекцию» — общеупотребимое, вероятно ложное срабатывание' },
+};
+function selectWord(w) {
+  const d = inspData[w]; if (!d) return;
+  document.getElementById('insp-word').textContent = d.word;
+  document.getElementById('insp-type').textContent = d.type;
+  document.getElementById('insp-type').className = 'badge ' + d.badge;
+  document.getElementById('insp-nf').textContent = d.nf;
+  document.getElementById('insp-conf').textContent = d.conf;
+  document.querySelector('.insp-ctx').innerHTML = d.ctx;
+  document.querySelectorAll('.annotated mark').forEach(m => m.classList.toggle('sel', m.dataset.w === w));
+}
+document.querySelectorAll('.annotated mark, .findings-mini .fi').forEach(el =>
+  el.addEventListener('click', () => selectWord(el.dataset.w)));
+</script>
+</body>
+</html>

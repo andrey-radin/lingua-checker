@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
-import { Button, Card, Group, Stack, Table, Text, Title } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { listDictionaries, reloadDictionaries, type DictionariesResponse } from "../api";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
+import { toast } from "sonner";
+import { listDictionaries, reloadDictionaries, type DictionariesResponse } from "@/api";
+import { PageHeader } from "@/components/ui-bits";
+import { fmtNum } from "@/lib/format";
 
 export default function DictionariesPage() {
   const [data, setData] = useState<DictionariesResponse | null>(null);
@@ -14,44 +21,76 @@ export default function DictionariesPage() {
     setBusy(true);
     try {
       const r = await reloadDictionaries();
-      notifications.show({ message: `Лексикон перезагружен: ${r.lexicon_total} форм`, color: "green" });
+      toast.success(`Лексикон перезагружен: ${fmtNum(r.lexicon_total)} форм`);
       refresh();
     } catch {
-      notifications.show({ message: "Ошибка перезагрузки", color: "red" });
-    } finally { setBusy(false); }
+      toast.error("Ошибка перезагрузки");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <Stack>
-      <Group justify="space-between">
-        <Title order={2}>Нормативные словари</Title>
-        <Button variant="light" onClick={reload} loading={busy}>Перезагрузить лексикон</Button>
-      </Group>
-      <Text size="sm" c="dimmed">
-        9 официальных словарей по распоряжениям Правительства РФ №1102-р, №757-р, №1406-р.
-        Источники: ruslang.ru / Национальный словарный фонд.
-      </Text>
-      {data && (
-        <Text size="sm">Всего словоформ в лексиконе: <b>{data.lexicon_total.toLocaleString("ru")}</b></Text>
+    <div>
+      <PageHeader
+        title="Нормативные словари"
+        sub="Официальные словари ИРЯ РАН · Распоряжения Правительства РФ №1102-р, №757-р, №1406-р"
+      >
+        <Button variant="outline" onClick={reload} disabled={busy}>
+          {busy ? "Перезагрузка…" : "Перезагрузить лексикон"}
+        </Button>
+      </PageHeader>
+
+      {!data ? (
+        <Skeleton className="h-64 w-full" />
+      ) : (
+        <>
+          <div className="mb-5 grid grid-cols-3 gap-3">
+            <Card className="p-4">
+              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Словарей</div>
+              <div className="text-[26px] font-semibold tabular-nums">{data.dictionaries.length}</div>
+            </Card>
+            <Card className="p-4">
+              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Записей в БД</div>
+              <div className="text-[26px] font-semibold tabular-nums">{fmtNum(data.dictionaries.reduce((a, d) => a + d.word_count, 0))}</div>
+            </Card>
+            <Card className="p-4">
+              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Нормальных форм</div>
+              <div className="text-[26px] font-semibold tabular-nums">{fmtNum(data.lexicon_total)}</div>
+            </Card>
+          </div>
+
+          <Card className="overflow-hidden p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Словарь</TableHead>
+                  <TableHead className="text-right">Записей</TableHead>
+                  <TableHead>Версия</TableHead>
+                  <TableHead>Источник</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.dictionaries.map((d) => (
+                  <TableRow key={d.name}>
+                    <TableCell className="font-medium">{d.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtNum(d.word_count)}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{d.version || "—"}</TableCell>
+                    <TableCell className="max-w-[280px] truncate text-xs text-muted-foreground">{d.source || "—"}</TableCell>
+                  </TableRow>
+                ))}
+                {!data.dictionaries.length && (
+                  <TableRow>
+                    <TableCell colSpan={4} className="py-10 text-center text-muted-foreground">
+                      Словари не загружены — выполните scripts/build_lexicon.py
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </Card>
+        </>
       )}
-      <Card withBorder padding={0}>
-        <Table striped>
-          <Table.Thead><Table.Tr>
-            <Table.Th>Словарь</Table.Th><Table.Th>Версия</Table.Th><Table.Th>Записей</Table.Th><Table.Th>Источник</Table.Th>
-          </Table.Tr></Table.Thead>
-          <Table.Tbody>
-            {(data?.dictionaries ?? []).map((d) => (
-              <Table.Tr key={d.name}>
-                <Table.Td>{d.name}</Table.Td>
-                <Table.Td><Text size="xs" ff="monospace">{d.version || "—"}</Text></Table.Td>
-                <Table.Td>{d.word_count.toLocaleString("ru")}</Table.Td>
-                <Table.Td><Text size="xs" c="dimmed" lineClamp={1} maw={280}>{d.source || "—"}</Text></Table.Td>
-              </Table.Tr>
-            ))}
-            {!data?.dictionaries.length && <Table.Tr><Table.Td colSpan={4}><Text c="dimmed" ta="center" py="md">Словари не загружены</Text></Table.Td></Table.Tr>}
-          </Table.Tbody>
-        </Table>
-      </Card>
-    </Stack>
+    </div>
   );
 }
