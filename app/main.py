@@ -55,7 +55,13 @@ if _dist.exists():
         if full_path.startswith("api/"):
             from fastapi import HTTPException
             raise HTTPException(status_code=404)
-        candidate = _dist / full_path
+        root = _dist.resolve()
+        candidate = (root / full_path).resolve()
+        # Защита от path traversal: отдаём файлы только изнутри dist
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return FileResponse(_dist / "index.html")
         if full_path and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(_dist / "index.html")

@@ -1,32 +1,29 @@
-# React + TypeScript + Vite
+# LinguaChecker — frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + shadcn/ui (new-york style).
 
-Currently, two official plugins are available:
+## Команды
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install        # зависимости
+npm run dev        # dev-сервер :5173, проксирует /api -> http://127.0.0.1:8010
+npm run build      # production-сборка в ../app/static (отдаётся FastAPI)
+npm run lint       # oxlint
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Структура
+
+- `src/App.tsx` — роуты внутри AppShell (sidebar + topbar)
+- `src/components/AppShell.tsx` — layout: навигация, drawer на мобильных, футер лексикона
+- `src/components/ui-bits.tsx` — доменные компоненты: StatusBadge, SeverityBadge, LawChips, ConfidenceMeter
+- `src/components/ui/` — shadcn/ui примитивы (не редактировать без причины, обновляются через `npx shadcn add`)
+- `src/pages/` — Dashboard, Scan (master-detail отчёт), Text (аннотированный текст), Dictionaries, Exceptions, Trademarks
+- `src/api.ts` — axios-клиент `/api/v1`, SSE-стрим сканов
+- `src/index.css` — Tailwind v4 `@theme` токены (тёмная тема, единственная)
+
+## Конвенции
+
+- Тёмная тема захардкожена (`forcedTheme="dark"` в main.tsx) — светлую не делаем.
+- Цвета только через токены: `bg-card`, `text-muted-foreground`, `border-ok/40` и т.д. Не хардкодить hex в компонентах.
+- Статусы/типы нарушений — только через мапы в `ui-bits.tsx` (не дублировать строки).
+- Тексты интерфейса — на русском.

@@ -5,6 +5,19 @@
 ст. 10.1 Закона о защите прав потребителей, ст. 5 ч. 5 ФЗ «О рекламе»,
 ФЗ №53-ФЗ).
 
+## Важно: безопасность
+
+Приложение **не имеет аутентификации** — оно биндится на `127.0.0.1` и
+предназначено только для локального запуска. Не пробрасывайте порт наружу
+и не деплойте как сетевой сервис.
+
+## Конфигурация
+
+Все настройки — через `.env` (см. [.env.example](.env.example)):
+`PORT`, `DATABASE_URL`, `MAX_DEPTH_LIMIT`, `MAX_PAGES_LIMIT`,
+`MAX_FILE_SIZE_MB`, `FETCH_TIMEOUT_S`, `PAGE_DELAY_S`, `MAX_CONCURRENCY`,
+`STEALTH_FALLBACK`. Без `.env` работают значения по умолчанию.
+
 ## Запуск
 
 Нужны только Python 3.12+ и Node.js. Docker не требуется.
@@ -20,6 +33,9 @@ cd frontend && npm install && npm run build && cd ..
 :: 3. Запуск: API + worker в двух окнах
 start.bat
 ```
+
+Dev-режим фронтенда: `cd frontend && npm run dev` (Vite на :5173,
+проксирует `/api` на :8010).
 
 Открыть http://127.0.0.1:8010
 
@@ -76,6 +92,7 @@ React SPA (Vite + Tailwind v4 + shadcn/ui) ──► FastAPI (REST + SSE) ──
 .venv\Scripts\python scripts\convert_tolkovy.py data\dicts\tolkovyj_*.pdf
 .venv\Scripts\python scripts\build_lexicon.py data\dicts
 :: затем перезапустить worker (лексикон грузится при старте)
+:: или нажать «Перезагрузить лексикон» на странице «Словари» для API-процесса
 ```
 
 ## Тесты
@@ -91,3 +108,7 @@ React SPA (Vite + Tailwind v4 + shadcn/ui) ──► FastAPI (REST + SSE) ──
 ст. 5 ч. 5 38-ФЗ (реклама), ФЗ №53-ФЗ. Типы находок: `foreign_word`,
 `cyrillic_loanspelling`, `unrecognized_word`, `possible_trademark`.
 Инструмент — помощник, а не юридическое заключение.
+
+## Лицензия
+
+[MIT](LICENSE) © Andrey Radin. Вклад — по [CONTRIBUTING.md](CONTRIBUTING.md).
