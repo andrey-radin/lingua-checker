@@ -30,14 +30,14 @@ DICT_MAP = {
     "slovar_inostr_slov": ("Словарь иностранных слов", True, "caps"),
     "tolkovyj_slovar_chast1_A-N": ("Толковый словарь государственного языка РФ. Часть 1 (А–Н)", False, "headwords"),
     "tolkovyj_slovar_chast2_O-Ja": ("Толковый словарь государственного языка РФ. Часть 2 (О–Я)", False, "headwords"),
-    "Slovar_antonimov": ("Словарь антонимов", False, "generic"),
-    "Slovar_paronimov": ("Словарь паронимов", False, "generic"),
-    "Slovar_sinonimov": ("Словарь синонимов", False, "generic"),
+    "Slovar_antonimov": ("Словарь антонимов", False, "pairs"),
+    "Slovar_paronimov": ("Словарь паронимов", False, "pairhead"),
+    "Slovar_sinonimov": ("Словарь синонимов", False, "idxsm"),
     "Slovar_sokraschenij": ("Словарь сокращений", False, "generic"),
-    "Slovar_toponimov": ("Словарь топонимов", False, "generic"),
+    "Slovar_toponimov": ("Словарь топонимов", False, "caps"),
     "slovar_abbreviatur": ("Словарь аббревиатур", False, "generic"),
-    "slovar_omonimov": ("Словарь омонимов", False, "generic"),
-    "phraseol_slovar": ("Фразеологический словарь", False, "generic"),
+    "slovar_omonimov": ("Словарь омонимов", False, "caps"),
+    "phraseol_slovar": ("Фразеологический словарь", False, "phraseol"),
 }
 
 _STRESS_RE = re.compile(r"[́́\uf400-\uf4ff]")
@@ -55,12 +55,59 @@ def extract_headwords(md_path: Path, mode: str = "generic") -> list[str]:
         line = line.strip()
         if not line or line.startswith(_SKIP_PREFIXES):
             continue
+        if mode == "phraseol":
+            # Фразеологический словарь: «КЛЮЧЕВОЕ ◊ ФРАЗА. толкование».
+            clean = _STRESS_RE.sub("", line)
+            m = re.match(r"^\s*([А-ЯЁ][А-ЯЁA-Z\- ]*?)\s*◊", clean)
+            if m:
+                cand = re.sub(r"\s+", " ", m.group(1)).strip()
+                if cand and " " not in cand:
+                    key = cand.lower()
+                    if key not in seen:
+                        seen.add(key)
+                        words.append(cand)
+            continue
+        if mode == "idxsm":
+            # Словарь синонимов — обратный указатель «слово. см. синонимы».
+            m = re.match(r"^\s*([а-яёa-zA-Z][а-яёa-zA-Z\-]{2,})\.", _STRESS_RE.sub("", line))
+            if m:
+                cand = m.group(1).lower()
+                if cand not in seen:
+                    seen.add(cand)
+                    words.append(cand)
+            continue
+        if mode == "pairhead":
+            # Паронимический словарь: строка целиком из КАПС-слов —
+            # «АСКЕТИЧЕСКИЙ АСКЕТИЧНЫЙ», «ГРЯДА ГРЯДКА».
+            clean = _STRESS_RE.sub("", line).strip()
+            if re.fullmatch(r"[А-ЯЁ][А-ЯЁ\-]{2,}(?:\s+[А-ЯЁ][А-ЯЁ\-]{2,})*", clean):
+                for cand in clean.split():
+                    key = cand.lower()
+                    if key not in seen:
+                        seen.add(key)
+                        words.append(cand)
+            continue
+        if mode == "pairs":
+            # Словари антонимов/паронимов/синонимов: заголовок — КАПС-слова
+            # перед тире, например «АСИММЕТРИЯ и АСИММЕТРИЯ – СИММЕТРИЯ».
+            clean = _STRESS_RE.sub("", line)
+            m = re.match(r"^\s*([А-ЯЁA-Z][А-ЯЁA-Z\- ]*?)\s+[–—-]\s+", clean)
+            if not m:
+                continue
+            for tok in re.findall(r"[А-ЯЁA-Z][А-ЯЁA-Z\-]{2,}", m.group(1)):
+                cand = tok.strip("-")
+                key = cand.lower()
+                if len(cand) >= 3 and key not in seen:
+                    seen.add(key)
+                    words.append(cand)
+            continue
         if mode == "caps":
             clean = _STRESS_RE.sub("", line)
             m = _CAPS_HEAD_RE.match(clean)
             if not m:
                 continue
             candidate = re.sub(r"\d+$", "", m.group(1)).strip()
+            candidate = re.sub(r"\s+[IVXLCDM]+$", "", candidate).strip()  # номер омонима
             if not candidate:
                 continue
         else:

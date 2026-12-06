@@ -36,8 +36,11 @@ start.bat
   fallback), sitemap-first, лимиты глубины/страниц, пауза/стоп/резюме.
   Прогресс в реальном времени (SSE), состояние в SQLite — переживает рестарт.
 - **Проверка текста** — вставка текста или загрузка .txt/.docx/.pdf.
-- **Нормативный лексикон** — 9 официальных словарей (Распоряжения Правительства
-  №1102-р, №757-р, №1406-р). Импорт: `scripts/import_lexicon.py`.
+- **Нормативный лексикон** — все словари с ruslang.ru (Распоряжения №1102-р,
+  №757-р, №1406-р): орфографический, орфоэпический, иностранных слов,
+  толковый (2 части), антонимов, паронимов, синонимов, сокращений,
+  топонимов, аббревиатур, омонимов, фразеологический.
+- **Отчёты** — экспорт результатов сканирования в XLSX и PDF.
 - **Справочники** — товарные знаки и глобальные исключения (слова/бренды,
   которые не считаются нарушениями).
 - **Отчёт** — нарушения группируются по нормальной форме с контекстом,
@@ -54,9 +57,26 @@ React SPA (Vite + Mantine) ──► FastAPI (REST + SSE) ──► SQLite (WAL)
 
 - `app/analysis/` — токенизатор (pymorphy3), лексикон, движок правил
 - `app/scraper/` — краулер на Scrapling
-- `app/api/` — REST + SSE
+- `app/api/` — REST + SSE + экспорт отчётов
 - `app/worker/` — фоновая очередь задач
-- `scripts/import_lexicon.py` — ETL словарей (CSV/TSV/JSON)
+- `app/services/export.py` — XLSX/PDF отчёты
+- `scripts/download_dicts.py` — скачивание PDF словарей с ruslang.ru
+- `scripts/pdl.py` — параллельное скачивание (Range-запросы, сервер режет ~25 КБ/с на соединение)
+- `scripts/pdf_to_md.py` — PDF → Markdown (одноколоночные)
+- `scripts/convert_tolkovy.py` — PDF → Markdown + заголовки (двухколоночные)
+- `scripts/build_lexicon.py` — сборка лексикона из .md/.headwords.txt в SQLite
+- `scripts/import_lexicon.py` — ручной импорт CSV/TSV/JSON словаря
+
+### Обновление словарей
+
+```bat
+.venv\Scripts\python scripts\download_dicts.py   :: PDF с ruslang.ru -> data/dicts/
+.venv\Scripts\python scripts\pdl.py <url> <dest>  :: быстрое параллельное скачивание
+.venv\Scripts\python scripts\pdf_to_md.py data\dicts
+.venv\Scripts\python scripts\convert_tolkovy.py data\dicts\tolkovyj_*.pdf
+.venv\Scripts\python scripts\build_lexicon.py data\dicts
+:: затем перезапустить worker (лексикон грузится при старте)
+```
 
 ## Тесты
 

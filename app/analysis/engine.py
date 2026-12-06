@@ -111,7 +111,12 @@ def _is_anglicism_cyrillic(word: str, strict: bool = False) -> bool:
     w = word.lower()
     if len(w) < 4:
         return False
-    suffix_hit = any(re.search(s, w) for s in _ANGLO_SUFFIXES)
+    # «-естор/-истор» — русские слова на -тор (инвестор, транзистор),
+    # а не заимствованный «-стор» (шопстор, фудстор).
+    suffix_hit = any(
+        re.search(s, w) for s in _ANGLO_SUFFIXES
+        if not (s == r"стор$" and re.search(r"[аеёиоуыэюя]стор$", w))
+    )
     if strict:
         return suffix_hit
     return suffix_hit or any(r in w for r in _ANGLO_ROOTS)
