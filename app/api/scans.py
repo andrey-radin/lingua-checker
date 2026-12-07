@@ -17,6 +17,8 @@ from app.schemas import (
     PageOut,
     ScanCreate,
     ScanDetail,
+    ScanDiffItem,
+    ScanDiffOut,
     ScanGroupedItem,
     ScanOut,
     ViolationOut,
@@ -192,6 +194,56 @@ async def export_scan(
         content=content,
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="lingua-report-{slug}.{ext}"'},
+    )
+
+
+@router.get("/scans/{scan_id}/diff", response_model=ScanDiffOut)
+async def get_scan_diff(
+    scan_id: str,
+    against: str = Query(..., description="id базового скана для сравнения"),
+    db: AsyncSession = Depends(get_db),
+) -> ScanDiffOut:
+    """Diff двух сканов по (normal_form, violation_type):
+    new — есть в текущем, нет в базовом; fixed — наоборот; common — в обоих."""
+    if scan_id == against:
+        raise HTTPException(status_code=400, detail="Нельзя сравнить скан сам с собой")
+    for sid in (scan_id, against):
+        if await db.get(Scan, sid) is None:
+            raise HTTPException(status_code=404, detail=f"Скан {sid[:8]}… не найден")
+
+    cur = {(g["normal_form"], g["violation_type"]): g for g in await _grouped_dicts(db, scan_id)}
+    base = {(g["normal_form"], g["violation_type"]): g for g in await _grouped_dicts(db, against)}
+
+    items: list[ScanDiffItem] = []
+    for key in set(cur) | set(base):
+        c, b = cur.get(key), base.get(key)
+        if c and not b:
+            status, cc, bc = "new", c["count"], 0
+        elif b and not c:
+            status, cc, bc = "fixed", 0, b["count"]
+        else:
+            status, cc, bc = "common", c["count"], b["count"]
+        src = c or b
+        items.append(ScanDiffItem(
+            word=src["word"],
+            normal_form=src["normal_form"],
+            violation_type=src["violation_type"],
+            status=status,
+            count_current=cc,
+            count_baseline=bc,
+            norm_ref=src["norm_ref"],
+        ))
+
+    order = {"new": 0, "fixed": 1, "common": 2}
+    items.sort(key=lambda i: (order[i.status], -max(i.count_current, i.count_baseline)))
+
+    return ScanDiffOut(
+        current_id=scan_id,
+        baseline_id=against,
+        new_count=sum(1 for i in items if i.status == "new"),
+        fixed_count=sum(1 for i in items if i.status == "fixed"),
+        common_count=sum(1 for i in items if i.status == "common"),
+        items=items,
     )
 
 

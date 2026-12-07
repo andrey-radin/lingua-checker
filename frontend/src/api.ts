@@ -64,6 +64,25 @@ export interface ScanGroupedItem {
   example_url?: string | null;
 }
 
+export interface ScanDiffItem {
+  word: string;
+  normal_form: string;
+  violation_type: string;
+  status: "new" | "fixed" | "common";
+  count_current: number;
+  count_baseline: number;
+  norm_ref?: string | null;
+}
+
+export interface ScanDiff {
+  current_id: string;
+  baseline_id: string;
+  new_count: number;
+  fixed_count: number;
+  common_count: number;
+  items: ScanDiffItem[];
+}
+
 export async function startScan(url: string, max_pages = 50, max_depth = 2) {
   const { data } = await api.post<Scan>("/scans", { url, max_pages, max_depth });
   return data;
@@ -105,6 +124,11 @@ export async function scanViolations(id: string) {
 
 export async function scanGrouped(id: string) {
   const { data } = await api.get<ScanGroupedItem[]>(`/scans/${id}/grouped`);
+  return data;
+}
+
+export async function getScanDiff(id: string, against: string) {
+  const { data } = await api.get<ScanDiff>(`/scans/${id}/diff`, { params: { against } });
   return data;
 }
 

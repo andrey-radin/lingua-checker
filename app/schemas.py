@@ -76,6 +76,29 @@ class ScanGroupedItem(BaseModel):
     example_url: str | None
 
 
+# --- Diff сканов -------------------------------------------------------------
+DiffStatus = Literal["new", "fixed", "common"]
+
+
+class ScanDiffItem(BaseModel):
+    word: str
+    normal_form: str
+    violation_type: str
+    status: DiffStatus
+    count_current: int
+    count_baseline: int
+    norm_ref: str | None = None
+
+
+class ScanDiffOut(BaseModel):
+    current_id: str
+    baseline_id: str
+    new_count: int
+    fixed_count: int
+    common_count: int
+    items: list[ScanDiffItem]
+
+
 # --- Проверка текста --------------------------------------------------------
 class CheckTextRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1_000_000)

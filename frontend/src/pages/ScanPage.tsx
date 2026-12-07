@@ -7,18 +7,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import {
-  addException, deleteScan, exportScanUrl, getScan, openScanStream,
-  pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
-  type ScanDetail, type ScanGroupedItem, type Violation,
-  errDetail,
+  addException, deleteScan, exportScanUrl, getScan, getScanDiff, listScans,
+  openScanStream, pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
+  type Scan, type ScanDetail, type ScanDiff, type ScanGroupedItem,
+  type Violation, errDetail,
 } from "@/api";
 import {
   ACTIVE_STATUSES, ConfidenceMeter, LawChips, SeverityBadge, StatusBadge, TypeDot,
 } from "@/components/ui-bits";
 import { cn } from "@/lib/utils";
-import { fmtDate, fmtNum } from "@/lib/format";
+import { fmtDate, fmtDateShort, fmtNum, hostOf } from "@/lib/format";
 
 export default function ScanPage() {
   const { id } = useParams();
@@ -28,6 +34,11 @@ export default function ScanPage() {
   const [violations, setViolations] = useState<Violation[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [candidates, setCandidates] = useState<Scan[]>([]);
+  const [baselineId, setBaselineId] = useState("");
+  const [diff, setDiff] = useState<ScanDiff | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -97,6 +108,37 @@ export default function ScanPage() {
     }
   };
 
+  const openDiff = async () => {
+    try {
+      const all = await listScans();
+      const others = all
+        .filter((s) => s.id !== id && s.status === "completed")
+        .sort((a, b) => {
+          // тот же URL — первым: типичный сценарий «перепроверка после правок»
+          const same = Number(b.url === scan?.url) - Number(a.url === scan?.url);
+          return same || b.created_at.localeCompare(a.created_at);
+        });
+      setCandidates(others);
+      setBaselineId(others[0]?.id ?? "");
+      setDiff(null);
+      setDiffOpen(true);
+    } catch (e: any) {
+      toast.error(errDetail(e, "Не удалось загрузить список сканов"));
+    }
+  };
+
+  const runDiff = async () => {
+    if (!id || !baselineId) return;
+    setDiffBusy(true);
+    try {
+      setDiff(await getScanDiff(id, baselineId));
+    } catch (e: any) {
+      toast.error(errDetail(e, "Ошибка сравнения"));
+    } finally {
+      setDiffBusy(false);
+    }
+  };
+
   if (!scan) {
     return (
       <div className="space-y-4">
@@ -143,6 +185,9 @@ export default function ScanPage() {
                 <a href={exportScanUrl(id!, "pdf")}>PDF</a>
               </Button>
             </>
+          )}
+          {!active && (
+            <Button variant="outline" onClick={openDiff}>Сравнить</Button>
           )}
           <Button
             variant="outline"
@@ -327,7 +372,110 @@ export default function ScanPage() {
           </Card>
         </>
       )}
+
+      {/* Diff с другим сканом */}
+      <Dialog open={diffOpen} onOpenChange={setDiffOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Сравнение сканирований</DialogTitle>
+          </DialogHeader>
+          <div className="flex items-center gap-2">
+            <Select value={baselineId} onValueChange={setBaselineId}>
+              <SelectTrigger className="flex-1">
+                <SelectValue placeholder="Выберите базовый скан" />
+              </SelectTrigger>
+              <SelectContent>
+                {candidates.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {hostOf(s.url)} · {fmtDateShort(s.created_at)} · {s.stats?.total_violations ?? 0} находок
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button onClick={runDiff} disabled={diffBusy || !baselineId}>
+              {diffBusy ? "Сравнение…" : "Сравнить"}
+            </Button>
+          </div>
+          {!candidates.length && (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              Нет других завершённых сканирований для сравнения
+            </p>
+          )}
+          {diff && (
+            <div className="mt-2">
+              <div className="mb-3 flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full border border-bad/40 bg-bad/10 px-2.5 py-1 text-bad">
+                  новых: {diff.new_count}
+                </span>
+                <span className="rounded-full border border-ok/40 bg-ok/10 px-2.5 py-1 text-ok">
+                  исправлено: {diff.fixed_count}
+                </span>
+                <span className="rounded-full border border-border px-2.5 py-1 text-muted-foreground">
+                  без изменений: {diff.common_count}
+                </span>
+              </div>
+              <div className="max-h-[50vh] overflow-auto rounded-md border border-border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Слово</TableHead>
+                      <TableHead>Тип</TableHead>
+                      <TableHead className="text-right">Было</TableHead>
+                      <TableHead className="text-right">Стало</TableHead>
+                      <TableHead>Статус</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {!diff.items.length && (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-6 text-center text-muted-foreground">
+                          Различий нет — наборы находок совпадают
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {diff.items.map((it) => (
+                      <TableRow key={`${it.normal_form}|${it.violation_type}`}>
+                        <TableCell>
+                          <div className="font-medium">{it.word}</div>
+                          {it.normal_form !== it.word && (
+                            <div className="font-mono text-[11px] text-muted-foreground">{it.normal_form}</div>
+                          )}
+                        </TableCell>
+                        <TableCell><SeverityBadge type={it.violation_type} /></TableCell>
+                        <TableCell className="text-right tabular-nums text-muted-foreground">
+                          {it.count_baseline || "—"}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {it.count_current || "—"}
+                        </TableCell>
+                        <TableCell>
+                          <DiffBadge status={it.status} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+const DIFF_BADGE: Record<string, { label: string; cls: string }> = {
+  new:     { label: "новое",           cls: "border-bad/40 bg-bad/10 text-bad" },
+  fixed:   { label: "исправлено",      cls: "border-ok/40 bg-ok/10 text-ok" },
+  common:  { label: "без изменений",   cls: "border-border text-muted-foreground" },
+};
+
+function DiffBadge({ status }: { status: string }) {
+  const s = DIFF_BADGE[status] ?? DIFF_BADGE.common;
+  return (
+    <span className={cn("inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium", s.cls)}>
+      {s.label}
+    </span>
   );
 }
 
