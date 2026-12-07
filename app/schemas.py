@@ -10,6 +10,7 @@ class ScanCreate(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
     max_depth: int = Field(default=2, ge=0, le=5)
     max_pages: int = Field(default=100, ge=1, le=500)
+    rescan_hours: int | None = Field(default=None, ge=1, le=24 * 31)
 
 
 class ScanOut(BaseModel):

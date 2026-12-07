@@ -7,6 +7,9 @@ import { Progress } from "@/components/ui/progress";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import {
   getStats, listScans, startScan,
@@ -33,6 +36,7 @@ function StatCard({ label, value, hint, accent }: { label: string; value: string
 export default function DashboardPage() {
   const [url, setUrl] = useState("");
   const [maxPages, setMaxPages] = useState("50");
+  const [rescanHours, setRescanHours] = useState("none");
   const [scans, setScans] = useState<Scan[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +64,12 @@ export default function DashboardPage() {
     if (!url.trim()) return;
     setBusy(true);
     try {
-      const s = await startScan(url.trim(), parseInt(maxPages, 10) || 50);
+      const s = await startScan(
+        url.trim(),
+        parseInt(maxPages, 10) || 50,
+        2,
+        rescanHours === "none" ? undefined : parseInt(rescanHours, 10),
+      );
       toast.success("Сканирование запущено");
       nav(`/scan/${s.id}`);
     } catch (e: any) {
@@ -121,6 +130,17 @@ export default function DashboardPage() {
           title="Лимит страниц"
           className="h-9 w-[76px]"
         />
+        <Select value={rescanHours} onValueChange={setRescanHours}>
+          <SelectTrigger className="h-9 w-[150px]">
+            <SelectValue placeholder="повтор" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">без повтора</SelectItem>
+            <SelectItem value="24">ежедневно</SelectItem>
+            <SelectItem value="168">еженедельно</SelectItem>
+            <SelectItem value="720">ежемесячно</SelectItem>
+          </SelectContent>
+        </Select>
         <Button onClick={submit} disabled={busy || !url.trim()} className="max-sm:w-full">
           {busy ? "Запуск…" : "Запустить скан"}
         </Button>

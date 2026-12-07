@@ -17,12 +17,15 @@ import { toast } from "sonner";
 import {
   addException, deleteScan, exportScanUrl, getScan, getScanDiff, listScans,
   openScanStream, pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
+  unscheduleScan,
   type Scan, type ScanDetail, type ScanDiff, type ScanGroupedItem,
   type Violation, errDetail,
 } from "@/api";
 import {
-  ACTIVE_STATUSES, ConfidenceMeter, LawChips, SeverityBadge, StatusBadge, TypeDot,
+  ACTIVE_STATUSES, ConfidenceFilter, ConfidenceMeter, LawChips,
+  SeverityBadge, StatusBadge, TypeDot, confidenceThreshold,
 } from "@/components/ui-bits";
+import { suggestionFor } from "@/lib/suggestions";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtDateShort, fmtNum, hostOf } from "@/lib/format";
 
@@ -39,6 +42,7 @@ export default function ScanPage() {
   const [baselineId, setBaselineId] = useState("");
   const [diff, setDiff] = useState<ScanDiff | null>(null);
   const [diffBusy, setDiffBusy] = useState(false);
+  const [minConf, setMinConf] = useState("all");
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -67,9 +71,15 @@ export default function ScanPage() {
     return () => es.close();
   }, [id, load]);
 
+  const thr = confidenceThreshold(minConf);
+  const visibleGrouped = useMemo(
+    () => (thr ? grouped.filter((g) => g.confidence * 100 >= thr) : grouped),
+    [grouped, thr],
+  );
+
   const selected = useMemo(
-    () => grouped.find((g) => `${g.normal_form}|${g.violation_type}` === sel) ?? grouped[0] ?? null,
-    [grouped, sel],
+    () => visibleGrouped.find((g) => `${g.normal_form}|${g.violation_type}` === sel) ?? visibleGrouped[0] ?? null,
+    [visibleGrouped, sel],
   );
   useEffect(() => {
     if (!sel && grouped.length) setSel(`${grouped[0].normal_form}|${grouped[0].violation_type}`);
@@ -217,6 +227,21 @@ export default function ScanPage() {
         <span className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
           находок: <b className="font-semibold text-bad tabular-nums">{totalViol}</b>
         </span>
+        {scan.stats?.rescan_hours ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+            автопроверка: каждые {scan.stats.rescan_hours} ч
+            <button
+              className="text-primary/60 hover:text-primary"
+              title="Отключить автопроверку"
+              onClick={() => act(async () => {
+                await unscheduleScan(id!);
+                toast.success("Автопроверка отключена");
+              })}
+            >
+              ✕
+            </button>
+          </span>
+        ) : null}
         {scan.stats?.last_url && active && (
           <span className="max-w-[420px] truncate rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
             {scan.stats.last_url}
@@ -242,10 +267,17 @@ export default function ScanPage() {
 
       {/* Master-detail */}
       {grouped.length > 0 ? (
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="text-xs text-muted-foreground">
+              {thr ? `показано ${visibleGrouped.length} из ${grouped.length}` : `${grouped.length} групп находок`}
+            </div>
+            <ConfidenceFilter value={minConf} onChange={setMinConf} />
+          </div>
         <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[340px_minmax(0,1fr)]">
           <Card className="overflow-hidden p-0">
             <div className="max-h-[50vh] overflow-y-auto xl:max-h-[70vh]">
-              {grouped.map((g) => {
+              {visibleGrouped.map((g) => {
                 const key = `${g.normal_form}|${g.violation_type}`;
                 const isSel = key === `${selected?.normal_form}|${selected?.violation_type}`;
                 return (
@@ -269,6 +301,11 @@ export default function ScanPage() {
                   </button>
                 );
               })}
+              {!visibleGrouped.length && (
+                <div className="p-6 text-center text-xs text-muted-foreground">
+                  Нет находок с такой уверенностью
+                </div>
+              )}
             </div>
           </Card>
 
@@ -285,6 +322,12 @@ export default function ScanPage() {
               <div className="mb-3.5 text-xs text-muted-foreground">
                 найдено на {selected.page_count} стр. · {selected.count} вхождений
               </div>
+              {(selected.violation_type === "foreign_word" || selected.violation_type === "cyrillic_loanspelling") &&
+                suggestionFor(selected.normal_form) && (
+                <div className="mb-3 text-xs text-muted-foreground">
+                  возможная замена: <b className="text-foreground">{suggestionFor(selected.normal_form)}</b>
+                </div>
+              )}
               <div className="mb-4">
                 <LawChips normRef={selected.norm_ref} />
               </div>
@@ -331,6 +374,7 @@ export default function ScanPage() {
               )}
             </Card>
           )}
+        </div>
         </div>
       ) : !active ? (
         <Card>

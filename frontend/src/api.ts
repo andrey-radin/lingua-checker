@@ -83,8 +83,13 @@ export interface ScanDiff {
   items: ScanDiffItem[];
 }
 
-export async function startScan(url: string, max_pages = 50, max_depth = 2) {
-  const { data } = await api.post<Scan>("/scans", { url, max_pages, max_depth });
+export async function startScan(url: string, max_pages = 50, max_depth = 2, rescan_hours?: number) {
+  const { data } = await api.post<Scan>("/scans", { url, max_pages, max_depth, rescan_hours });
+  return data;
+}
+
+export async function unscheduleScan(id: string) {
+  const { data } = await api.post<{ status: string; updated: number }>(`/scans/${id}/unschedule`);
   return data;
 }
 

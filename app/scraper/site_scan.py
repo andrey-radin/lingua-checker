@@ -389,6 +389,10 @@ async def run_site_scan(scan_id: str, job_id: str, lexicon) -> str:
         "queue_size": len(queue),
         "status_detail": "running",
     }
+    # служебные ключи серии автопроверки не должны затираться прогрессом
+    for k in ("rescan_hours", "series_id"):
+        if prev_stats.get(k) is not None:
+            stats[k] = prev_stats[k]
 
     async with SessionLocal() as s:
         scan = await s.get(Scan, scan_id)

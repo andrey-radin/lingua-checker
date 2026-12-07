@@ -48,16 +48,25 @@ async def create_scan(body: ScanCreate, db: AsyncSession = Depends(get_db)) -> S
     max_depth = min(body.max_depth, settings.max_depth_limit)
     max_pages = min(body.max_pages, settings.max_pages_limit)
 
+    stats = {"pages_processed": 0, "total_violations": 0, "queue_size": 0}
+    if body.rescan_hours:
+        # series_id связывает автопроверки в цепочку — diff работает
+        # между любыми двумя сканами серии
+        stats["rescan_hours"] = body.rescan_hours
+        stats["series_id"] = "pending"  # подставим id после flush
+
     scan = Scan(
         id=str(uuid.uuid4()),
         url=url,
         status="queued",
         max_depth=max_depth,
         max_pages=max_pages,
-        stats={"pages_processed": 0, "total_violations": 0, "queue_size": 0},
+        stats=stats,
     )
     db.add(scan)
     await db.flush()
+    if body.rescan_hours:
+        scan.stats = {**stats, "series_id": scan.id}
 
     job = await enqueue(db, "scan_site", {"scan_id": scan.id})
     scan.job_id = job.id
@@ -195,6 +204,28 @@ async def export_scan(
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="lingua-report-{slug}.{ext}"'},
     )
+
+
+@router.post("/scans/{scan_id}/unschedule", response_model=dict)
+async def unschedule_scan(scan_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Отключить автопроверку для всей серии сканов этого URL."""
+    scan = await db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Скан не найден")
+    series = (scan.stats or {}).get("series_id") or scan.id
+
+    rows = (
+        await db.execute(select(Scan).where(Scan.url == scan.url))
+    ).scalars().all()
+    updated = 0
+    for s in rows:
+        st = dict(s.stats or {})
+        if st.get("rescan_hours") and (st.get("series_id") or s.id) == series:
+            st.pop("rescan_hours", None)
+            s.stats = st
+            updated += 1
+    await db.commit()
+    return {"status": "ok", "updated": updated}
 
 
 @router.get("/scans/{scan_id}/diff", response_model=ScanDiffOut)

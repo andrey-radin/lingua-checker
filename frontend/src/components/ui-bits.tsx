@@ -1,4 +1,7 @@
 import { Badge } from "@/components/ui/badge";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
 // --- Статусы сканов ----------------------------------------------------------
@@ -76,6 +79,28 @@ export function ConfidenceMeter({ value, className }: { value: number; className
       {pct}%
     </span>
   );
+}
+
+// --- Фильтр по уверенности ---------------------------------------------------
+export function ConfidenceFilter({
+  value, onChange,
+}: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger size="sm" className="h-8 w-[132px] text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">все находки</SelectItem>
+        <SelectItem value="60">уверенность ≥ 60%</SelectItem>
+        <SelectItem value="40">уверенность ≥ 40%</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function confidenceThreshold(v: string): number {
+  return v === "all" ? 0 : parseInt(v, 10);
 }
 
 // --- Страница -----------------------------------------------------------------

@@ -7,7 +7,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { addException, checkText, checkUrl, errDetail, exportTextCheck, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
-import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
+import { LawChips, SeverityBadge, TypeDot, ConfidenceFilter, confidenceThreshold } from "@/components/ui-bits";
+import { suggestionFor } from "@/lib/suggestions";
 import { cn } from "@/lib/utils";
 import { fmtNum } from "@/lib/format";
 
@@ -47,6 +48,7 @@ export default function TextPage() {
   const [selIdx, setSelIdx] = useState<number | null>(null);
   const [exclBusy, setExclBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
+  const [minConf, setMinConf] = useState("all");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const markNotViolation = async () => {
@@ -72,12 +74,12 @@ export default function TextPage() {
   };
 
   const doExport = async (format: "xlsx" | "pdf") => {
-    if (!findings) return;
+    if (!viewFindings) return;
     setExportBusy(true);
     try {
       await exportTextCheck({
         source: sourceUrl ?? fileName ?? "Вставленный текст",
-        findings,
+        findings: viewFindings,
         total_tokens: totalTokens,
         format,
       });
@@ -139,29 +141,36 @@ export default function TextPage() {
     }
   };
 
-  const segments = useMemo(
-    () => (resultText && findings ? buildSegments(resultText, findings) : []),
-    [resultText, findings],
+  // фильтр по уверенности — применяется к разметке, инспектору и экспорту
+  const thr = confidenceThreshold(minConf);
+  const viewFindings = useMemo(
+    () => (findings && thr ? findings.filter((f) => f.confidence * 100 >= thr) : findings),
+    [findings, thr],
   );
 
-  // индекс выбранной находки в плоском списке findings
-  const selected = selIdx !== null ? findings?.[selIdx] ?? null : null;
+  const segments = useMemo(
+    () => (resultText && viewFindings ? buildSegments(resultText, viewFindings) : []),
+    [resultText, viewFindings],
+  );
+
+  // индекс выбранной находки в плоском списке viewFindings
+  const selected = selIdx !== null ? viewFindings?.[selIdx] ?? null : null;
 
   // сгруппированный список для инспектора
   const grouped = useMemo(() => {
-    if (!findings) return [];
+    if (!viewFindings) return [];
     const m = new Map<string, { finding: TextFinding; count: number }>();
-    for (const f of findings) {
+    for (const f of viewFindings) {
       const k = `${f.normal_form}|${f.violation_type}`;
       const cur = m.get(k);
       if (cur) cur.count += 1;
       else m.set(k, { finding: f, count: 1 });
     }
     return [...m.values()].sort((a, b) => b.count - a.count);
-  }, [findings]);
+  }, [viewFindings]);
 
-  const badCount = findings?.filter((f) => f.violation_type !== "possible_trademark" && f.violation_type !== "unrecognized_word").length ?? 0;
-  const tmCount = findings?.filter((f) => f.violation_type === "possible_trademark").length ?? 0;
+  const badCount = viewFindings?.filter((f) => f.violation_type !== "possible_trademark" && f.violation_type !== "unrecognized_word").length ?? 0;
+  const tmCount = viewFindings?.filter((f) => f.violation_type === "possible_trademark").length ?? 0;
 
   return (
     <div>
@@ -212,11 +221,11 @@ export default function TextPage() {
 
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
           <div className="flex items-center gap-2 text-xs">
-            {findings && (
+            {viewFindings && (
               <>
                 {badCount > 0 && <span className="rounded-full border border-bad/40 bg-bad/10 px-2 py-0.5 text-bad">{badCount} иностр.</span>}
                 {tmCount > 0 && <span className="rounded-full border border-tm/40 bg-tm/10 px-2 py-0.5 text-tm">{tmCount} возможных ТЗ</span>}
-                {findings.length === 0 && !note && <span className="text-ok">чисто</span>}
+                {viewFindings.length === 0 && !note && <span className="text-ok">чисто</span>}
               </>
             )}
           </div>
@@ -251,11 +260,20 @@ export default function TextPage() {
           <Card className="p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-[13.5px] font-semibold">
-                Результат: {findings.length === 0
+                Результат: {viewFindings && viewFindings.length === 0
                   ? "нарушений не найдено"
-                  : `${fmtNum(findings.length)} находок в ${fmtNum(findings.length ? new Set(findings.map((f) => f.normal_form)).size : 0)} словах`}
+                  : `${fmtNum(viewFindings?.length ?? 0)} находок в ${fmtNum(viewFindings?.length ? new Set((viewFindings ?? []).map((f) => f.normal_form)).size : 0)} словах`}
+                {thr > 0 && findings && findings.length !== (viewFindings?.length ?? 0) && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    (показано из {fmtNum(findings.length)})
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
+                <ConfidenceFilter
+                  value={minConf}
+                  onChange={(v) => { setMinConf(v); setSelIdx(findings?.length ? 0 : null); }}
+                />
                 <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={exportBusy} onClick={() => doExport("pdf")}>
                   PDF
                 </Button>
@@ -269,7 +287,7 @@ export default function TextPage() {
                 источник: {sourceUrl}
               </div>
             )}
-            {findings.length === 0 ? (
+            {!viewFindings?.length ? (
               <p className={cn("text-sm", note ? "text-muted-foreground" : "text-ok")}>
                 {note ?? "Текст соответствует требованиям — иностранных слов без кириллического сопровождения не обнаружено."}
               </p>
@@ -279,8 +297,8 @@ export default function TextPage() {
                   seg.finding ? (
                     <mark
                       key={i}
-                      data-idx={findings.indexOf(seg.finding)}
-                      onClick={() => setSelIdx(findings.indexOf(seg.finding!))}
+                      data-idx={viewFindings.indexOf(seg.finding)}
+                      onClick={() => setSelIdx(viewFindings.indexOf(seg.finding!))}
                       className={cn(
                         "cursor-pointer rounded-[3px] border-b-2 bg-transparent px-px text-inherit transition-colors",
                         seg.finding.violation_type === "possible_trademark" || seg.finding.violation_type === "unrecognized_word"
@@ -312,6 +330,12 @@ export default function TextPage() {
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     норм. форма: <span className="font-mono">{selected.normal_form}</span>
                   </div>
+                  {(selected.violation_type === "foreign_word" || selected.violation_type === "cyrillic_loanspelling") &&
+                    suggestionFor(selected.normal_form) && (
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      возможная замена: <b className="text-foreground">{suggestionFor(selected.normal_form)}</b>
+                    </div>
+                  )}
                   <div className="my-2.5 space-y-1 border-y border-dashed border-border py-1 text-xs">
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">уверенность</span>
@@ -342,7 +366,7 @@ export default function TextPage() {
               {grouped.length > 1 && (
                 <div className="mt-3.5 border-t border-border pt-2">
                   {grouped.map((g) => {
-                    const idx = findings.indexOf(g.finding);
+                    const idx = viewFindings?.indexOf(g.finding) ?? -1;
                     return (
                       <button
                         key={`${g.finding.normal_form}|${g.finding.violation_type}`}
