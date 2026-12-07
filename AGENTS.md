@@ -74,13 +74,16 @@ frontend/src/
                                      # TextPage (AnnotatedText), Dictionaries,
                                      # Exceptions, Trademarks
   api.ts                             # axios + EventSource, все типы
+  lib/format.ts                      # fmtNum/fmtDate/hostOf
+  lib/suggestions.ts                 # карта русских замен для англицизмов
+  lib/utils.ts                       # cn()
 scripts/
   download_dicts.py / pdl.py         # PDF словарей с ruslang.ru
   pdf_to_md.py / convert_tolkovy.py  # PDF -> Markdown
   build_lexicon.py                   # md -> LexiconEntry в SQLite
   import_lexicon.py                  # ручной импорт CSV/TSV/JSON
+  qa_*.py                            # playwright QA-прогоны (dev-инструменты)
 tests/                               # pytest: engine + API (9 тестов)
-prototype/index.html                 # статический дизайн-прототип (UI reference)
 data/dicts/                          # PDF + .md словарей (gitignored, ~200 МБ)
 ```
 

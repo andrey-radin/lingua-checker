@@ -15,9 +15,10 @@ npm run lint       # oxlint
 
 - `src/App.tsx` — роуты внутри AppShell (sidebar + topbar)
 - `src/components/AppShell.tsx` — layout: навигация, drawer на мобильных, футер лексикона
-- `src/components/ui-bits.tsx` — доменные компоненты: StatusBadge, SeverityBadge, LawChips, ConfidenceMeter
+- `src/components/ui-bits.tsx` — доменные компоненты: StatusBadge, SeverityBadge, LawChips, ConfidenceMeter, ConfidenceFilter
 - `src/components/ui/` — shadcn/ui примитивы (не редактировать без причины, обновляются через `npx shadcn add`)
 - `src/pages/` — Dashboard, Scan (master-detail отчёт), Text (аннотированный текст), Dictionaries, Exceptions, Trademarks
+- `src/lib/suggestions.ts` — карта русских замен для частых англицизмов (показывается в инспекторе)
 - `src/api.ts` — axios-клиент `/api/v1`, SSE-стрим сканов
 - `src/index.css` — Tailwind v4 `@theme` токены (тёмная тема, единственная)
 
