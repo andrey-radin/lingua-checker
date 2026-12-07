@@ -1,9 +1,12 @@
 import { useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { checkText, errDetail, uploadFile, type TextFinding } from "@/api";
+import { checkText, checkUrl, errDetail, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
 import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
 import { cn } from "@/lib/utils";
 import { fmtNum } from "@/lib/format";
@@ -28,12 +31,27 @@ function buildSegments(text: string, findings: TextFinding[]): Segment[] {
 }
 
 export default function TextPage() {
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<"text" | "url" | "file">(
+    params.get("mode") === "url" ? "url" : "text",
+  );
   const [text, setText] = useState("");
+  const [url, setUrl] = useState(params.get("u") ?? "");
   const [resultText, setResultText] = useState("");
   const [findings, setFindings] = useState<TextFinding[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selIdx, setSelIdx] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const applyResult = (r: CheckTextResponse) => {
+    setResultText(r.text || "");
+    setFindings(r.findings);
+    setNote(r.note ?? null);
+    setSourceUrl(r.source_url ?? null);
+    setSelIdx(r.findings.length ? 0 : null);
+  };
 
   const run = async (t?: string) => {
     const value = (t ?? text).trim();
@@ -41,12 +59,27 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await checkText(value);
-      setResultText(r.text || value);
-      setFindings(r.findings);
-      setSelIdx(r.findings.length ? 0 : null);
-      if (!r.findings.length) toast.success("Нарушений не найдено");
+      applyResult(r);
+      if (r.note) toast.info(r.note);
+      else if (!r.findings.length) toast.success("Нарушений не найдено");
     } catch (e: any) {
       toast.error(errDetail(e, "Ошибка проверки"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runUrl = async () => {
+    const value = url.trim();
+    if (!value) return;
+    setBusy(true);
+    try {
+      const r = await checkUrl(value);
+      applyResult(r);
+      if (r.note) toast.info(r.note);
+      else toast.success(`Страница проверена: ${r.findings_count} находок`);
+    } catch (e: any) {
+      toast.error(errDetail(e, "Не удалось проверить страницу"));
     } finally {
       setBusy(false);
     }
@@ -57,9 +90,7 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await uploadFile(f);
-      setResultText(r.text);
-      setFindings(r.findings);
-      setSelIdx(r.findings.length ? 0 : null);
+      applyResult(r);
       toast.success(`Файл проверен: ${r.findings_count} находок`);
     } catch (e: any) {
       toast.error(errDetail(e, "Ошибка файла"));
@@ -103,36 +134,75 @@ export default function TextPage() {
       </div>
 
       <Card className="mb-3.5 p-5">
-        <Textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Вставьте текст для проверки…"
-          className="min-h-[190px] resize-y border-0 bg-transparent p-0 text-[14px] leading-[1.7] shadow-none focus-visible:ring-0"
-        />
+        <Tabs value={mode} onValueChange={(v) => setMode(v as "text" | "url" | "file")}>
+          <TabsList>
+            <TabsTrigger value="text">Текст</TabsTrigger>
+            <TabsTrigger value="url">Страница</TabsTrigger>
+            <TabsTrigger value="file">Файл</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        {mode === "text" && (
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Вставьте текст для проверки…"
+            className="mt-4 min-h-[190px] resize-y border-0 bg-transparent p-0 text-[14px] leading-[1.7] shadow-none focus-visible:ring-0"
+          />
+        )}
+        {mode === "url" && (
+          <div className="mt-4">
+            <Input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && runUrl()}
+              placeholder="https://example.ru/page — одна страница, без обхода сайта"
+              className="font-mono text-[13px]"
+            />
+            <p className="mt-2 text-xs text-muted-foreground">
+              Быстрая проверка одной страницы. Для обхода всего сайта — «Скан сайта» на дашборде.
+            </p>
+          </div>
+        )}
+        {mode === "file" && (
+          <div className="mt-4 rounded-lg border border-dashed border-border p-6 text-center text-[13px] text-muted-foreground">
+            Выберите файл .txt, .docx или .pdf — проверим его содержимое.
+            <div className="mt-2 text-xs">До {10} МБ.</div>
+          </div>
+        )}
+
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
           <div className="flex items-center gap-2 text-xs">
             {findings && (
               <>
                 {badCount > 0 && <span className="rounded-full border border-bad/40 bg-bad/10 px-2 py-0.5 text-bad">{badCount} иностр.</span>}
                 {tmCount > 0 && <span className="rounded-full border border-tm/40 bg-tm/10 px-2 py-0.5 text-tm">{tmCount} возможных ТЗ</span>}
-                {findings.length === 0 && <span className="text-ok">чисто</span>}
+                {findings.length === 0 && !note && <span className="text-ok">чисто</span>}
               </>
             )}
           </div>
           <div className="flex items-center gap-2">
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".txt,.docx,.pdf"
-              className="hidden"
-              onChange={(e) => onFile(e.target.files?.[0] ?? null)}
-            />
-            <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
-              Загрузить файл
-            </Button>
-            <Button onClick={() => run()} disabled={busy || !text.trim()}>
-              {busy ? "Проверка…" : "Проверить текст"}
-            </Button>
+            {mode !== "file" ? (
+              <Button
+                onClick={mode === "url" ? runUrl : () => run()}
+                disabled={busy || (mode === "url" ? !url.trim() : !text.trim())}
+              >
+                {busy ? "Проверка…" : mode === "url" ? "Проверить страницу" : "Проверить текст"}
+              </Button>
+            ) : (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".txt,.docx,.pdf"
+                  className="hidden"
+                  onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+                />
+                <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
+                  Выбрать файл
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </Card>
@@ -145,8 +215,15 @@ export default function TextPage() {
                 ? "нарушений не найдено"
                 : `${fmtNum(findings.length)} находок в ${fmtNum(findings.length ? new Set(findings.map((f) => f.normal_form)).size : 0)} словах`}
             </div>
+            {sourceUrl && (
+              <div className="mb-2 truncate font-mono text-[11.5px] text-muted-foreground">
+                источник: {sourceUrl}
+              </div>
+            )}
             {findings.length === 0 ? (
-              <p className="text-sm text-ok">Текст соответствует требованиям — иностранных слов без кириллического сопровождения не обнаружено.</p>
+              <p className={cn("text-sm", note ? "text-muted-foreground" : "text-ok")}>
+                {note ?? "Текст соответствует требованиям — иностранных слов без кириллического сопровождения не обнаружено."}
+              </p>
             ) : (
               <div className="text-[14.5px] leading-[1.85]">
                 {segments.map((seg, i) =>

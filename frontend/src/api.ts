@@ -138,10 +138,17 @@ export interface CheckTextResponse {
   total_tokens: number;
   findings_count: number;
   text: string;
+  source_url?: string | null;
+  note?: string | null;
 }
 
 export async function checkText(text: string) {
   const { data } = await api.post<CheckTextResponse>("/check_text", { text });
+  return data;
+}
+
+export async function checkUrl(url: string) {
+  const { data } = await api.post<CheckTextResponse>("/check_url", { url });
   return data;
 }
 

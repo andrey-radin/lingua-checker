@@ -81,6 +81,10 @@ class CheckTextRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1_000_000)
 
 
+class CheckUrlRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+
+
 class TextFindingOut(BaseModel):
     word: str
     normal_form: str
@@ -97,6 +101,8 @@ class CheckTextResponse(BaseModel):
     total_tokens: int
     findings_count: int
     text: str = ""  # исходный текст (для аннотированной разметки на фронте)
+    source_url: str | None = None  # для /check_url — проверенная страница
+    note: str | None = None        # пояснение (напр. страница не на русском)
 
 
 # --- Справочники ------------------------------------------------------------

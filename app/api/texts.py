@@ -1,5 +1,6 @@
-"""Проверка текста и файлов."""
+"""Проверка текста, файлов и отдельных страниц."""
 import logging
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,10 +9,13 @@ from app.db import get_db
 from app.schemas import (
     CheckTextRequest,
     CheckTextResponse,
+    CheckUrlRequest,
     TextFindingOut,
 )
 from app.analysis.lexicon import Lexicon
+from app.analysis.tokenizer import tokenize
 from app.config import settings
+from app.scraper.site_scan import fetch_page_with_fallback, is_russian_text
 from app.services.lexicon_cache import get_lexicon as _get_lexicon
 from app.services.text_check import check_text, extract_text_from_file
 
@@ -25,7 +29,10 @@ async def get_lexicon(session: AsyncSession = Depends(get_db)) -> Lexicon:
     return await _get_lexicon(session)
 
 
-def _to_response(findings, total: int, text: str) -> CheckTextResponse:
+def _to_response(
+    findings, total: int, text: str,
+    source_url: str | None = None, note: str | None = None,
+) -> CheckTextResponse:
     return CheckTextResponse(
         findings=[
             TextFindingOut(
@@ -43,6 +50,8 @@ def _to_response(findings, total: int, text: str) -> CheckTextResponse:
         total_tokens=total,
         findings_count=len(findings),
         text=text,
+        source_url=source_url,
+        note=note,
     )
 
 
@@ -78,3 +87,38 @@ async def check_text_upload(
         raise HTTPException(status_code=422, detail="Не удалось извлечь текст из файла")
     findings, total = await check_text(text, lexicon)
     return _to_response(findings, total, text)
+
+
+@router.post("/check_url", response_model=CheckTextResponse)
+async def check_url_endpoint(
+    body: CheckUrlRequest,
+    db: AsyncSession = Depends(get_db),
+) -> CheckTextResponse:
+    """Быстрая проверка одной страницы — без обхода сайта."""
+    url = body.url.strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Укажите полный URL вида https://…")
+
+    lexicon = await _get_lexicon(db)
+    res = await fetch_page_with_fallback(url)
+    if not res.ok:
+        raise HTTPException(
+            status_code=422,
+            detail=res.error or f"Не удалось загрузить страницу (HTTP {res.status_code or '?'})",
+        )
+    text = res.text or ""
+    if len(text.strip()) < 50:
+        raise HTTPException(status_code=422, detail="На странице слишком мало текста")
+
+    # Как и в сканере: иноязычные страницы не проверяем — весь текст
+    # «иностранный» по определению, находки были бы ложными.
+    if not is_russian_text(text):
+        return _to_response(
+            [], len(tokenize(text)), text,
+            source_url=url,
+            note="Страница не содержит русского текста — проверка не выполнялась",
+        )
+
+    findings, total = await check_text(text, lexicon)
+    return _to_response(findings, total, text, source_url=url)

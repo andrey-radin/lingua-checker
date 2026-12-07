@@ -124,6 +124,13 @@ export default function DashboardPage() {
         <Button onClick={submit} disabled={busy || !url.trim()} className="max-sm:w-full">
           {busy ? "Запуск…" : "Запустить скан"}
         </Button>
+        <Button
+          variant="outline"
+          className="max-sm:w-full"
+          onClick={() => nav(`/text?mode=url${url.trim() ? `&u=${encodeURIComponent(url.trim())}` : ""}`)}
+        >
+          Проверить страницу
+        </Button>
         <Button variant="outline" asChild className="max-sm:w-full">
           <Link to="/text">Проверить текст</Link>
         </Button>
