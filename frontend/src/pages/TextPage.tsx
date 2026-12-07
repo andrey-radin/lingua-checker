@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { checkText, checkUrl, errDetail, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
+import { addException, checkText, checkUrl, errDetail, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
 import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
 import { cn } from "@/lib/utils";
 import { fmtNum } from "@/lib/format";
@@ -43,7 +43,21 @@ export default function TextPage() {
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selIdx, setSelIdx] = useState<number | null>(null);
+  const [exclBusy, setExclBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const markNotViolation = async () => {
+    if (!selected) return;
+    setExclBusy(true);
+    try {
+      await addException(selected.normal_form);
+      toast.success(`«${selected.normal_form}» — в исключениях, больше не находка`);
+    } catch (e: any) {
+      toast.error(errDetail(e, "Не удалось добавить исключение"));
+    } finally {
+      setExclBusy(false);
+    }
+  };
 
   const applyResult = (r: CheckTextResponse) => {
     setResultText(r.text || "");
@@ -274,6 +288,15 @@ export default function TextPage() {
                   <div className="mt-3 rounded-md bg-muted p-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
                     «{selected.context}»
                   </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 w-full text-xs"
+                    disabled={exclBusy}
+                    onClick={markNotViolation}
+                  >
+                    {exclBusy ? "Добавление…" : "Не нарушение — в исключения"}
+                  </Button>
                 </>
               ) : (
                 <p className="text-xs text-muted-foreground">

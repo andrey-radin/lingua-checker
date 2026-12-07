@@ -131,6 +131,15 @@ class ExceptionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ExceptionsBulkIn(BaseModel):
+    words: list[str] = Field(min_length=1, max_length=5000)
+
+
+class ExceptionsBulkOut(BaseModel):
+    added: int
+    skipped: int  # дубликаты и невалидные слова
+
+
 class DictionaryInfo(BaseModel):
     name: str
     version: str

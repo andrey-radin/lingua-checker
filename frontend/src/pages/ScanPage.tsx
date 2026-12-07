@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import {
-  deleteScan, exportScanUrl, getScan, openScanStream,
+  addException, deleteScan, exportScanUrl, getScan, openScanStream,
   pauseScan, resumeScan, scanGrouped, scanViolations, stopScan,
   type ScanDetail, type ScanGroupedItem, type Violation,
   errDetail,
@@ -79,6 +79,19 @@ export default function ScanPage() {
       await load();
     } catch (e: any) {
       toast.error(errDetail(e, "Ошибка"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markNotViolation = async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await addException(selected.normal_form);
+      toast.success(`«${selected.normal_form}» — в исключениях`);
+    } catch (e: any) {
+      toast.error(errDetail(e, "Не удалось добавить исключение"));
     } finally {
       setBusy(false);
     }
@@ -230,6 +243,15 @@ export default function ScanPage() {
               <div className="mb-4">
                 <LawChips normRef={selected.norm_ref} />
               </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mb-4 text-xs"
+                disabled={busy}
+                onClick={markNotViolation}
+              >
+                Не нарушение — в исключения
+              </Button>
               <Table>
                 <TableHeader>
                   <TableRow>

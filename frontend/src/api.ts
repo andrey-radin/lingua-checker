@@ -218,6 +218,13 @@ export async function addException(word: string) {
   return data;
 }
 
+export async function addExceptionsBulk(words: string[]) {
+  const { data } = await api.post<{ added: number; skipped: number }>(
+    "/references/exceptions/bulk", { words },
+  );
+  return data;
+}
+
 export async function deleteException(id: string) {
   await api.delete(`/references/exceptions/${id}`);
 }

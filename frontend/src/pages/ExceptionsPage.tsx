@@ -11,9 +11,10 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { Textarea } from "@/components/ui/textarea";
 import {
-  addException, deleteException, listExceptions, type ExceptionEntry,
-  errDetail,
+  addException, addExceptionsBulk, deleteException, listExceptions,
+  type ExceptionEntry, errDetail,
 } from "@/api";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 
@@ -21,6 +22,9 @@ export default function ExceptionsPage() {
   const [items, setItems] = useState<ExceptionEntry[] | null>(null);
   const [word, setWord] = useState("");
   const [opened, setOpened] = useState(false);
+  const [bulkOpened, setBulkOpened] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
   const nav = useNavigate();
 
   const refresh = () => listExceptions().then(setItems).catch(() => {});
@@ -44,13 +48,40 @@ export default function ExceptionsPage() {
     refresh();
   };
 
+  const importBulk = async () => {
+    // разделители: переводы строк, запятые, точки с запятой, пробелы
+    const words = bulkText
+      .split(/[\s,;]+/)
+      .map((w) => w.trim())
+      .filter(Boolean);
+    if (!words.length) {
+      toast.error("Вставьте хотя бы одно слово");
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const r = await addExceptionsBulk(words);
+      toast.success(`Добавлено: ${r.added}${r.skipped ? `, пропущено дублей/мусора: ${r.skipped}` : ""}`);
+      setBulkText("");
+      setBulkOpened(false);
+      refresh();
+    } catch (e: any) {
+      toast.error(errDetail(e, "Ошибка импорта"));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   return (
     <div>
       <PageHeader
         title="Исключения"
         sub="Слова из этого списка не считаются нарушениями — бренды, внутренние термины"
       >
-        <Button onClick={() => setOpened(true)}>+ Добавить слово</Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setBulkOpened(true)}>Импорт списком</Button>
+          <Button onClick={() => setOpened(true)}>+ Добавить слово</Button>
+        </div>
       </PageHeader>
 
       <Card className="mb-3.5 overflow-hidden p-0">
@@ -112,6 +143,32 @@ export default function ExceptionsPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpened(false)}>Отмена</Button>
             <Button onClick={add}>Сохранить</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bulkOpened} onOpenChange={setBulkOpened}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Импорт исключений списком</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            autoFocus
+            placeholder={"checkout\nsmartwatch\nmybrand, premium"}
+            value={bulkText}
+            onChange={(e) => setBulkText(e.currentTarget.value)}
+            className="min-h-[180px] font-mono text-[13px]"
+          />
+          <p className="text-xs text-muted-foreground">
+            По одному слову на строку или через запятую/пробел. Русские слова
+            приводятся к нормальной форме («магазинов» → «магазин»);
+            латинские — как есть. Дубликаты пропускаются.
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkOpened(false)}>Отмена</Button>
+            <Button onClick={importBulk} disabled={bulkBusy}>
+              {bulkBusy ? "Импорт…" : "Импортировать"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
