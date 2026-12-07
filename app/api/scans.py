@@ -180,7 +180,11 @@ async def export_scan(
         media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         ext = "xlsx"
     else:
-        content = export_svc.to_pdf(scan.url, rows, pages_count, total_violations)
+        meta = (
+            f"Страниц обработано: {pages_count} · "
+            f"Всего находок: {total_violations}"
+        )
+        content = export_svc.to_pdf(scan.url, rows, meta)
         media = "application/pdf"
         ext = "pdf"
 

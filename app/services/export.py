@@ -50,7 +50,7 @@ def build_rows(grouped: list[dict]) -> list[ReportRow]:
 
 
 # --- XLSX -------------------------------------------------------------------
-def to_xlsx(scan_url: str, rows: list[ReportRow]) -> bytes:
+def to_xlsx(source: str, rows: list[ReportRow]) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -64,7 +64,7 @@ def to_xlsx(scan_url: str, rows: list[ReportRow]) -> bytes:
         "Кол-во", "Страниц", "Пример контекста", "Страница", "Норма права",
     ]
     ws.append(["Отчёт LinguaChecker"])
-    ws.append([f"Сайт: {scan_url}"])
+    ws.append([f"Источник: {source}"])
     ws.append([f"Дата: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"])
     ws.append([])
     ws.append(headers)
@@ -115,8 +115,7 @@ def _register_font():
     return "Helvetica"  # кириллица не отобразится, но PDF соберётся
 
 
-def to_pdf(scan_url: str, rows: list[ReportRow], pages_count: int,
-           total_violations: int) -> bytes:
+def to_pdf(source: str, rows: list[ReportRow], meta_line: str) -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -141,10 +140,10 @@ def to_pdf(scan_url: str, rows: list[ReportRow], pages_count: int,
 
     story = [
         Paragraph("Отчёт проверки на иностранные слова", title_style),
-        Paragraph(f"Сайт: {scan_url}", meta_style),
+        Paragraph(f"Источник: {source}", meta_style),
         Paragraph(
-            f"Страниц обработано: {pages_count} · Всего находок: {total_violations} · "
-            f"Уникальных: {len(rows)} · Дата: {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
+            f"{meta_line} · Уникальных: {len(rows)} · "
+            f"Дата: {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
             meta_style,
         ),
         Spacer(1, 8),

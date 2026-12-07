@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { addException, checkText, checkUrl, errDetail, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
+import { addException, checkText, checkUrl, errDetail, exportTextCheck, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
 import { LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
 import { cn } from "@/lib/utils";
 import { fmtNum } from "@/lib/format";
@@ -41,9 +41,12 @@ export default function TextPage() {
   const [findings, setFindings] = useState<TextFinding[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [totalTokens, setTotalTokens] = useState(0);
   const [busy, setBusy] = useState(false);
   const [selIdx, setSelIdx] = useState<number | null>(null);
   const [exclBusy, setExclBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const markNotViolation = async () => {
@@ -64,7 +67,26 @@ export default function TextPage() {
     setFindings(r.findings);
     setNote(r.note ?? null);
     setSourceUrl(r.source_url ?? null);
+    setTotalTokens(r.total_tokens);
     setSelIdx(r.findings.length ? 0 : null);
+  };
+
+  const doExport = async (format: "xlsx" | "pdf") => {
+    if (!findings) return;
+    setExportBusy(true);
+    try {
+      await exportTextCheck({
+        source: sourceUrl ?? fileName ?? "Вставленный текст",
+        findings,
+        total_tokens: totalTokens,
+        format,
+      });
+      toast.success(`Отчёт ${format.toUpperCase()} скачан`);
+    } catch (e: any) {
+      toast.error(errDetail(e, "Ошибка экспорта"));
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   const run = async (t?: string) => {
@@ -73,6 +95,7 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await checkText(value);
+      setFileName(null);
       applyResult(r);
       if (r.note) toast.info(r.note);
       else if (!r.findings.length) toast.success("Нарушений не найдено");
@@ -89,6 +112,7 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await checkUrl(value);
+      setFileName(null);
       applyResult(r);
       if (r.note) toast.info(r.note);
       else toast.success(`Страница проверена: ${r.findings_count} находок`);
@@ -104,6 +128,7 @@ export default function TextPage() {
     setBusy(true);
     try {
       const r = await uploadFile(f);
+      setFileName(f.name);
       applyResult(r);
       toast.success(`Файл проверен: ${r.findings_count} находок`);
     } catch (e: any) {
@@ -224,10 +249,20 @@ export default function TextPage() {
       {findings !== null && (
         <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_300px]">
           <Card className="p-5">
-            <div className="mb-3 text-[13.5px] font-semibold">
-              Результат: {findings.length === 0
-                ? "нарушений не найдено"
-                : `${fmtNum(findings.length)} находок в ${fmtNum(findings.length ? new Set(findings.map((f) => f.normal_form)).size : 0)} словах`}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[13.5px] font-semibold">
+                Результат: {findings.length === 0
+                  ? "нарушений не найдено"
+                  : `${fmtNum(findings.length)} находок в ${fmtNum(findings.length ? new Set(findings.map((f) => f.normal_form)).size : 0)} словах`}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={exportBusy} onClick={() => doExport("pdf")}>
+                  PDF
+                </Button>
+                <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={exportBusy} onClick={() => doExport("xlsx")}>
+                  XLSX
+                </Button>
+              </div>
             </div>
             {sourceUrl && (
               <div className="mb-2 truncate font-mono text-[11.5px] text-muted-foreground">

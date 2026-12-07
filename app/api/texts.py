@@ -2,11 +2,12 @@
 import logging
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.schemas import (
+    CheckExportRequest,
     CheckTextRequest,
     CheckTextResponse,
     CheckUrlRequest,
@@ -16,6 +17,7 @@ from app.analysis.lexicon import Lexicon
 from app.analysis.tokenizer import tokenize
 from app.config import settings
 from app.scraper.site_scan import fetch_page_with_fallback, is_russian_text
+from app.services import export as export_svc
 from app.services.lexicon_cache import get_lexicon as _get_lexicon
 from app.services.text_check import check_text, extract_text_from_file
 
@@ -122,3 +124,58 @@ async def check_url_endpoint(
 
     findings, total = await check_text(text, lexicon)
     return _to_response(findings, total, text, source_url=url)
+
+
+@router.post("/check_export")
+async def export_text_check(body: CheckExportRequest) -> Response:
+    """Экспорт результатов проверки текста/файла/страницы в XLSX или PDF.
+
+    Findings не персистятся — клиент присылает их обратно; группировка
+    по (normal_form, violation_type) как в отчёте сканирования.
+    """
+    groups: dict[tuple[str, str], dict] = {}
+    for f in body.findings:
+        key = (f.normal_form, f.violation_type)
+        g = groups.get(key)
+        if g is None:
+            groups[key] = g = {
+                "word": f.word,
+                "normal_form": f.normal_form,
+                "violation_type": f.violation_type,
+                "confidence": f.confidence,
+                "norm_ref": f.norm_ref,
+                "count": 0,
+                "page_count": 0,
+                "example_context": f.context,
+                "example_url": None,
+            }
+        g["count"] += 1
+        g["confidence"] = max(g["confidence"], f.confidence)
+        if not g["norm_ref"] and f.norm_ref:
+            g["norm_ref"] = f.norm_ref
+        if not g["example_context"] and f.context:
+            g["example_context"] = f.context
+
+    rows = export_svc.build_rows(list(groups.values()))
+    source = body.source or "Проверка текста"
+    total_findings = len(body.findings)
+
+    if body.format == "xlsx":
+        content = export_svc.to_xlsx(source, rows)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ext = "xlsx"
+    else:
+        meta = f"Токенов: {body.total_tokens} · Всего находок: {total_findings}"
+        content = export_svc.to_pdf(source, rows, meta)
+        media = "application/pdf"
+        ext = "pdf"
+
+    return Response(
+        content=content,
+        media_type=media,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="lingua-text-report.{ext}"'
+            )
+        },
+    )

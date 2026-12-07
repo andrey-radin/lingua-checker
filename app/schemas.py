@@ -140,6 +140,23 @@ class ExceptionsBulkOut(BaseModel):
     skipped: int  # дубликаты и невалидные слова
 
 
+# --- Экспорт проверки текста -------------------------------------------------
+class TextExportFinding(BaseModel):
+    word: str
+    normal_form: str
+    violation_type: str
+    confidence: float
+    norm_ref: str | None = None
+    context: str = ""
+
+
+class CheckExportRequest(BaseModel):
+    source: str = ""  # URL, имя файла или «вставленный текст»
+    findings: list[TextExportFinding] = Field(default_factory=list, max_length=50000)
+    total_tokens: int = 0
+    format: Literal["xlsx", "pdf"] = "pdf"
+
+
 class DictionaryInfo(BaseModel):
     name: str
     version: str

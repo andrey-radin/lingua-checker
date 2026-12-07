@@ -152,6 +152,23 @@ export async function checkUrl(url: string) {
   return data;
 }
 
+export async function exportTextCheck(
+  payload: {
+    source: string;
+    findings: TextFinding[];
+    total_tokens: number;
+    format: "xlsx" | "pdf";
+  },
+) {
+  const { data } = await api.post("/check_export", payload, { responseType: "blob" });
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `lingua-text-report.${payload.format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function uploadFile(file: File) {
   const fd = new FormData();
   fd.append("file", file);
