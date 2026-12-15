@@ -13,16 +13,13 @@
 
 Движок выдаёт находки с типом, уверенностью и ссылкой на норму.
 """
-import html
-import logging
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from unicodedata import normalize
 
 from app.analysis.lexicon import Lexicon
-from app.analysis.tokenizer import tokenize
-
-logger = logging.getLogger(__name__)
+from app.analysis.tokenizer import Token, tokenize
 
 # --- Нормы права для привязки находок ---------------------------------------
 NORM_CONSUMER_INFO = "ст. 10.1 Закона о защите прав потребителей"
@@ -36,14 +33,10 @@ _STATIC_EXCEPTIONS = {
     "ао", "ооо", "пао", "зао", "тм", "ип", "инн", "кпп", "огрн",
     "руб", "коп",
     # техническое
-    "email", "e-mail", "info", "www", "http", "https", "html", "css", "js",
+    "info", "www", "http", "https", "html", "css", "js",
     "api", "url", "pdf", "jpg", "jpeg", "png", "gif", "svg", "webp",
     "json", "xml", "ajax", "cdn", "ssl", "tls", "dns", "ftp",
-    "cookie", "cookies", "browser", "online", "offline",
-    # оргструктуры/IT-жаргон, устоявшийся в русском
-    "site", "website", "web", "internet", "smart", "shop", "store",
-    "marketing", "manager", "office", "premium", "standard", "basic",
-    "mini", "maxi", "super", "hyper", "ultra", "mega",
+    "browser",
     # валюты и языковые метки
     "usd", "eur", "cny", "rub", "gbp", "jpy", "kzt", "byn", "amd",
     "azn", "kgs", "uzs", "tjs", "mnt", "en", "ru",
@@ -55,8 +48,8 @@ _STATIC_EXCEPTIONS = {
 # корни («сайт», «бизнес») дают слишком много ложных срабатываний.
 _ANGLO_SUFFIXES = [
     r"стайл$", r"шоп$", r"стор$", r"хаб$", r"плей$", r"бук$", r"каст$",
-    r"фуд$", r"фит$", r"чат$", r"бокс$", r"мол$", r"ворк$", r"ток$",
-    r"кей$", r"сет$",
+    r"фуд$", r"фит$", r"чат$", r"бокс$", r"мол$", r"ворк$",
+    r"кей$", r"сет$", r"^крамбл$", r"^лайфхак$",
 ]
 _ANGLO_ROOTS = [
     "лайф", "маркет", "менедж", "бренд", "тренд", "хайп", "дедлайн",
@@ -76,35 +69,155 @@ _ASSIMILATED = {
 }
 
 _ROMAN_RE = re.compile(r"^[IVXLCDM]+$", re.IGNORECASE)
-_EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
-_URL_RE = re.compile(
-    r"https?://[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(?:ru|com|net|org|io|рф)\b[^\s]*",
+_ADDRESS = re.compile(
+    r"(?<![\w.+-])(?:mailto:)?[\w.+-]+@(?:[\w-]+\.)+[a-zа-яё]{2,}\b|"
+    r"\b(?:https?://|www\.)[^\s<>«»]+|"
+    r"(?<![\w.-])(?:[\w-]+\.)+(?:ru|com|net|org|io|рф|online|shop|info|biz|site|dev|su|"
+    r"[a-zа-яё]{2,63}(?=[/?#]))\b(?:[/?#][^\s<>«»]*)?",
     re.IGNORECASE,
 )
 _MIXED_DIGIT_RE = re.compile(r"[а-яА-ЯёЁa-zA-Z][0-9]|[0-9][а-яА-ЯёЁa-zA-Z]")
+_STANDARD_NUMBER = re.compile(r'\bISO(?:/IEC)?[ \u00a0\u202f]+\d{1,6}\b')
 
 
 @dataclass
 class Finding:
     word: str
     normal_form: str
-    violation_type: str  # foreign_word | cyrillic_loanspelling | unrecognized_word | possible_trademark
+    violation_type: str
     confidence: float   # 0..1
     norm_ref: str | None
     context: str
     position: int
 
 
-def _technical_parts(text: str) -> set[str]:
-    """Буквенные компоненты email/URL — не должны давать находок."""
-    parts: set[str] = set()
-    for m in re.findall(
-        rf"{_EMAIL_RE.pattern}|{_URL_RE.pattern}", text, flags=re.IGNORECASE
-    ):
-        for p in re.findall(r"[a-zA-Zа-яА-ЯёЁ0-9]+", m):
-            if len(p) > 1:
-                parts.add(p.lower())
-    return parts
+_LABELS = {"email", "e-mail", "cookie", "cookies", "online", "offline", "horeca"}
+_ACTIONS = set("""
+    login logout register subscribe unsubscribe download upload checkout cancel search
+    sign log add buy order read book join learn try get start send submit save share
+    continue next back close open apply pay view select accept decline reset delete
+""".split())
+_TERMS = _ACTIONS | set("""
+    team club food sale free delivery service festival show chefs shipping support
+    site website web internet smart shop store marketing manager office premium
+    standard basic mini maxi super hyper ultra mega menu home cart basket contacts
+    contact news help about more catalog catalogue wishlist profile settings password
+    account feedback discount price payment reservation booking cashback newsletter
+""".split())
+_CONTEXT_END = r'\b[^\S\r\n]*(?:[:—–-][^\S\r\n]*)?[«“"]?\Z'
+_PERSON = re.compile(
+    r"\b(?:автор|шеф|повар|спикер|эксперт|доктор|гость|директор|основатель|врач|"
+    r"режисс[её]р|тренер|дизайнер|фотограф|фото|ведущий|интервью с|выступал[аи]?|выступил[аи]?)"
+    + _CONTEXT_END, re.I,
+)
+_BRAND = re.compile(
+    r"\b(?:бренд|марка|компани[яи]|сервис|платформа|приложение|производитель|ресторан[а]?)"
+    + _CONTEXT_END, re.I,
+)
+_BUTTON = re.compile(r"\b(?:кнопк[ауе]|нажмите|выберите|пункт меню)" + _CONTEXT_END, re.I)
+_PARTICLES = {"de", "del", "da", "di", "du", "van", "von", "der", "la"}
+_CONNECTORS = {"of", "for", "to", "and", "or", "the", "in", "on", "with"}
+
+
+def is_known_label(value: str) -> bool:
+    word = value.lower()
+    return word in _TERMS or word in _LABELS
+
+
+def mask_code(text: str, ranges: list[tuple[int, int]]) -> str:
+    """Маскируем технические фрагменты с сохранением позиций и границ фраз."""
+    if not ranges:
+        return text
+    parts = []
+    previous = 0
+    for start, end in ranges:
+        parts.extend((text[previous:start], '\n' * (end - start)))
+        previous = end
+    parts.append(text[previous:])
+    return ''.join(parts)
+
+
+def _latin_type(raw: str, prefix: str) -> str:
+    words = raw.split()
+    generic = "foreign_phrase" if len(words) > 1 else "foreign_word"
+    if raw.lower() in _LABELS or _BUTTON.search(prefix):
+        return generic
+    if _BRAND.search(prefix):
+        return "possible_trademark"
+    # Двух заглавных букв недостаточно для имени. Роль важнее регистра фамилии.
+    if _PERSON.search(prefix) and all(w[0].isupper() or w in _PARTICLES for w in words):
+        return "possible_name"
+    if re.search(r"[a-z][A-Z]", raw) or (raw.istitle() and len(words) == 1 and raw.lower() not in _TERMS):
+        return "possible_trademark"
+    return generic
+
+
+def _units(text: str, excluded: set[str]) -> Iterator[Token]:
+    """Объединяем заголовки в пределах строки, сохраняя исходный срез."""
+    masked = _ADDRESS.sub(lambda m: " " * len(m[0]), text)
+    masked = _STANDARD_NUMBER.sub(lambda m: ' ' * len(m[0]), masked)
+    tokens = tokenize(masked)
+    boundaries = excluded | _LABELS | _STATIC_EXCEPTIONS
+    # Сначала ищем многословные записи, пока не объединили соседние надписи.
+    starts = {w.split(" ", 1)[0] for w in excluded if " " in w}
+    if starts:
+        max_words = max(w.count(" ") + 1 for w in excluded)
+        skip: set[int] = set()
+        for index, token in enumerate(tokens):
+            phrase = token["normal_form"]
+            if phrase not in starts:
+                continue
+            for j in range(index + 1, min(index + max_words, len(tokens))):
+                gap = text[tokens[j - 1]["end"]:tokens[j]["start"]]
+                if not re.fullmatch(r"[ \u00a0\u202f]+", gap):
+                    break
+                phrase += " " + tokens[j]["normal_form"]
+                if phrase in excluded:
+                    skip.update(range(index, j + 1))
+        tokens = [token for index, token in enumerate(tokens) if index not in skip]
+    i = 0
+    while i < len(tokens):
+        first = tokens[i]
+        i += 1
+        nf = first["normal_form"]
+        if nf in excluded or normalize("NFC", first["raw_text"].lower()) in excluded:
+            continue
+        if (first["language_hint"] != "en" or not first["raw_text"][0].isupper()
+                or nf in boundaries or len(nf) < 2):
+            yield first
+            continue
+        end = first["end"]
+        parts = [nf]
+        limit = min(i + 7, len(tokens))
+        for j in range(i, limit):
+            tok = tokens[j]
+            if not re.fullmatch(r"[ \u00a0\u202f]+", text[end:tok["start"]]):
+                break
+            word = tok["normal_form"]
+            year = len(parts) >= 2 and re.fullmatch(r"(?:19|20)\d\d", word)
+            if word in boundaries:
+                break
+            if not year and (tok["language_hint"] != "en" or len(word) < 2):
+                break
+            if not year and not tok["raw_text"][0].isupper():
+                # Частицы имён и связки не захватываем в конце строки.
+                if word in _PARTICLES or word in _CONNECTORS:
+                    following = tokens[j + 1] if j + 1 < limit else None
+                    joins = (following and following["language_hint"] == "en"
+                             and following["raw_text"][0].isupper()
+                             and len(following["normal_form"]) >= 2
+                             and following["normal_form"] not in boundaries
+                             and re.fullmatch(r"[ \u00a0\u202f]+", text[tok["end"]:following["start"]]))
+                    if not joins and not (nf in {"sign", "log"} and word == "in"):
+                        break
+                elif nf not in _ACTIONS or word not in {"now", "more", "out", "up"}:
+                    break
+            parts.append(word)
+            end = tok["end"]
+            i += 1
+            if year:
+                break
+        yield {**first, "normal_form": " ".join(parts), "raw_text": text[first["start"]:end], "end": end}
 
 
 def _is_anglicism_cyrillic(word: str, strict: bool = False) -> bool:
@@ -137,17 +250,22 @@ def analyze_text(
     lexicon: Lexicon,
     exceptions: set[str] | None = None,
     trademarks: set[str] | None = None,
+    *,
+    analysis_text: str | None = None,
 ) -> list[Finding]:
-    """Анализ текста -> список находок."""
-    exceptions = exceptions or set()
-    trademarks = trademarks or set()
-
-    # Позиции токенов считаются по unescape-версии текста
-    text = html.unescape(text)
-    tech = _technical_parts(text)
+    """Токенизируем маскированную копию, контекст берём из оригинала."""
+    if analysis_text is None:
+        analysis_text = text
+    elif len(analysis_text) != len(text):
+        raise ValueError('Маскирование должно сохранять позиции символов')
+    excluded = {" ".join(normalize("NFC", w).lower().split())
+                for w in (exceptions or set()) | (trademarks or set())}
+    # Справочник исключений может содержать прежнюю машинную лемму.
+    if "крамбла" in excluded:
+        excluded.add("крамбл")
     findings: list[Finding] = []
 
-    for tok in tokenize(text):
+    for tok in _units(analysis_text, excluded):
         raw = tok["raw_text"]
         nf = tok["normal_form"].lower()
         lang = tok["language_hint"]
@@ -155,15 +273,19 @@ def analyze_text(
             continue
 
         # --- исключения ---
-        if nf in _STATIC_EXCEPTIONS or nf in exceptions or nf in tech:
+        if nf in _STATIC_EXCEPTIONS or re.fullmatch(r"\d+-фз", nf):
             continue
-        if nf in trademarks:
+        if nf == "охл" and text.startswith(".", tok["end"]):
+            continue
+        if nf == 'рец' and text.startswith('.', tok['end']) and re.search(
+            r'\d[ \u00a0\u202f]+$', text[max(0, tok['start'] - 8):tok['start']]
+        ):
+            continue
+        if nf == 'запеч' and re.match(r'\.\s+ролл\b', text[tok['end']:tok['end'] + 16], re.I):
             continue
         if _is_roman_numeral(raw):
             continue
         if _MIXED_DIGIT_RE.search(raw):
-            continue
-        if re.search(r"[^а-яА-ЯёЁa-zA-Z0-9\-]", raw):
             continue
         # одиночные буквы: кириллица — инициалы/сокращения; латиница — переменные
         if len(raw) == 1:
@@ -196,7 +318,7 @@ def analyze_text(
             if in_lexicon:
                 continue
             # Имя собственное с заглавной — не нарушение
-            if raw[0].isupper():
+            if raw[0].isupper() and nf not in {"крамбл", "лайфхак"}:
                 continue
             if tok["is_known"]:
                 # Слово известно pymorphy, но нет в нормативных словарях.
@@ -246,13 +368,13 @@ def analyze_text(
         if in_lexicon:
             continue
         ctx = _context_around(text, tok["start"], tok["end"])
-        if raw[0].isupper():
-            # Похоже на имя собственное/бренд — информационно, не нарушение
+        kind = _latin_type(raw, analysis_text[max(0, tok["start"] - 48):tok["start"]])
+        if kind in {"possible_name", "possible_trademark"}:
             findings.append(
                 Finding(
                     word=raw,
                     normal_form=nf,
-                    violation_type="possible_trademark",
+                    violation_type=kind,
                     confidence=0.2,
                     norm_ref=None,
                     context=ctx,
@@ -264,7 +386,7 @@ def analyze_text(
                 Finding(
                     word=raw,
                     normal_form=nf,
-                    violation_type="foreign_word",
+                    violation_type=kind,
                     confidence=0.6,
                     norm_ref=f"{NORM_CONSUMER_INFO}; {NORM_ADVERTISING}",
                     context=ctx,

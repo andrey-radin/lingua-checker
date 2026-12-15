@@ -6,7 +6,11 @@ from pydantic import BaseModel, Field, HttpUrl
 
 
 # --- Сканирование -----------------------------------------------------------
+RenderMode = Literal["fast", "standard", "full"]
+
+
 class ScanCreate(BaseModel):
+    render_mode: RenderMode = "standard"
     url: str = Field(min_length=8, max_length=2048)
     max_depth: int = Field(default=2, ge=0, le=5)
     max_pages: int = Field(default=100, ge=1, le=500)
@@ -14,6 +18,7 @@ class ScanCreate(BaseModel):
 
 
 class ScanOut(BaseModel):
+    render_mode: RenderMode
     id: str
     url: str
     status: str
@@ -35,6 +40,10 @@ class PageOut(BaseModel):
     violations_count: int = 0
     text_length: int = 0
     skipped_reason: str | None = None
+    fetch_engine: str | None = None
+    http_status: int | None = None
+    elapsed_ms: int | None = None
+    links_count: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -44,6 +53,8 @@ ViolationType = Literal[
     "cyrillic_loanspelling",
     "unrecognized_word",
     "possible_trademark",
+    "possible_name",
+    "foreign_phrase",
 ]
 
 
@@ -56,6 +67,7 @@ class ViolationOut(BaseModel):
     norm_ref: str | None
     context: str
     page_url: str | None = None
+    location: str | None = None
     count: int = 1  # в grouped-выдаче
 
     model_config = {"from_attributes": True}
@@ -75,6 +87,9 @@ class ScanGroupedItem(BaseModel):
     page_count: int
     example_context: str
     example_url: str | None
+    locations: list[str] = Field(default_factory=list)
+    repeated_pages: int = 0
+    repeated_blocks: int = 0
 
 
 # --- Diff сканов -------------------------------------------------------------

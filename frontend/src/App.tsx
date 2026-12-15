@@ -26,7 +26,7 @@ export default function App() {
           </Route>
         </Routes>
       </BrowserRouter>
-      <Toaster theme="dark" position="bottom-right" />
+      <Toaster theme="light" position="bottom-right" />
     </TooltipProvider>
   );
 }

@@ -8,6 +8,7 @@
     _entries[normal_form] -> {"sources": set[str], "is_foreign": bool}
 """
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -26,17 +27,16 @@ class Lexicon:
     foreign_forms: set[str] = field(default_factory=set)
     total_words: int = 0
 
-    def reload_from(self, rows: list[LexiconEntry]) -> None:
+    def reload_from(self, rows: Iterable[tuple[str, str, bool]]) -> None:
         entries: dict[str, dict] = {}
         foreign: set[str] = set()
-        for row in rows:
-            nf = row.normal_form.lower()
+        for normal_form, source, is_foreign in rows:
+            nf = normal_form.lower()
             slot = entries.setdefault(nf, {"sources": set(), "is_foreign": False})
-            slot["sources"].add(row.source_dict)
-            if row.is_foreign:
+            slot["sources"].add(source)
+            if is_foreign:
                 slot["is_foreign"] = True
                 foreign.add(nf)
-            entries[nf]["sources"].add(row.source_dict)
         self.entries = entries
         self.foreign_forms = foreign
         self.total_words = len(entries)
@@ -50,9 +50,11 @@ class Lexicon:
 
 
 async def load_lexicon(session: AsyncSession) -> Lexicon:
-    """Полная загрузка lexicon в память (десятки тысяч записей — мгновенно)."""
-    rows = (await session.execute(select(LexiconEntry))).scalars().all()
+    """Читаем только данные индекса без создания ORM-объекта для каждой формы."""
+    rows = await session.execute(select(
+        LexiconEntry.normal_form, LexiconEntry.source_dict, LexiconEntry.is_foreign,
+    ))
     lex = Lexicon()
-    lex.reload_from(list(rows))
+    lex.reload_from(rows)
     logger.info("Lexicon loaded: %d normal forms", lex.total_words)
     return lex

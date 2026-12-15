@@ -1,46 +1,71 @@
 import { Badge } from "@/components/ui/badge";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import type { PageInfo, RenderMode } from "@/api";
+import { renderModes } from "@/lib/checks";
+
+const pageStatuses: Record<PageInfo["status"], string> = {
+  ok: "Загружена", blocked: "Нет доступа", error: "Ошибка", skipped: "Пропущена",
+};
+
+export function PageStatus({ status }: { status: PageInfo["status"] }) {
+  return <span>{pageStatuses[status] ?? status}</span>;
+}
+
+export function RenderModeSelect({ value, onChange }: { value: RenderMode; onChange: (mode: RenderMode) => void }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm">
+      <label htmlFor="render-mode">Режим загрузки</label>
+      <Select value={value} onValueChange={mode => onChange(mode as RenderMode)}>
+        <SelectTrigger id="render-mode" aria-describedby="mode-hint" className="w-full bg-background"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectGroup>
+          {Object.entries(renderModes).map(([mode, label]) => <SelectItem key={mode} value={mode}>{label}</SelectItem>)}
+        </SelectGroup></SelectContent>
+      </Select>
+      <span id="mode-hint" className="text-muted-foreground">{value === "standard" ? "Для динамических страниц" : value === "fast" ? "Без выполнения JavaScript" : "Все страницы в браузере"}</span>
+    </div>
+  );
+}
 
 // --- Статусы сканов ----------------------------------------------------------
-export const SCAN_STATUS: Record<string, { label: string; cls: string; dot: string }> = {
-  queued:           { label: "в очереди",      cls: "border-border text-muted-foreground",            dot: "bg-muted-foreground" },
-  running:          { label: "сканируется",    cls: "border-warn/40 bg-warn/10 text-warn",            dot: "bg-warn animate-pulse" },
-  pause_requested:  { label: "ставится на паузу", cls: "border-warn/40 bg-warn/10 text-warn",         dot: "bg-warn animate-pulse" },
-  stop_requested:   { label: "останавливается", cls: "border-warn/40 bg-warn/10 text-warn",            dot: "bg-warn animate-pulse" },
-  paused:           { label: "на паузе",       cls: "border-warn/40 bg-warn/10 text-warn",            dot: "bg-warn" },
-  completed:        { label: "завершён",       cls: "border-ok/40 bg-ok/10 text-ok",                  dot: "bg-ok" },
-  stopped:          { label: "остановлен",     cls: "border-border text-muted-foreground",            dot: "bg-muted-foreground" },
-  failed:           { label: "ошибка",         cls: "border-bad/40 bg-bad/10 text-bad",               dot: "bg-bad" },
+const SCAN_STATUS: Record<string, { label: string; cls: string; dot: string }> = {
+  queued:          { label: "В очереди", cls: "text-muted-foreground", dot: "bg-muted-foreground" },
+  running:         { label: "Идёт проверка", cls: "text-primary", dot: "bg-primary" },
+  pause_requested: { label: "Переход на паузу", cls: "text-warn", dot: "bg-warn" },
+  stop_requested:  { label: "Остановка…", cls: "text-warn", dot: "bg-warn" },
+  paused:          { label: "На паузе", cls: "text-warn", dot: "bg-warn" },
+  completed:       { label: "Завершена", cls: "text-ok", dot: "bg-ok" },
+  partial:         { label: "Частично", cls: "text-warn", dot: "bg-warn" },
+  stopped:         { label: "Остановлена", cls: "text-muted-foreground", dot: "bg-muted-foreground" },
+  failed:          { label: "Ошибка", cls: "text-bad", dot: "bg-bad" },
 };
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {
   const s = SCAN_STATUS[status] ?? { label: status, cls: "", dot: "bg-muted-foreground" };
   return (
-    <Badge variant="outline" className={cn("gap-1.5 font-medium", s.cls, className)}>
+    <span className={cn("inline-flex items-center gap-2 text-sm font-medium", s.cls, className)}>
       <span className={cn("size-1.5 rounded-full", s.dot)} />
       {s.label}
-    </Badge>
+    </span>
   );
 }
 
-export const ACTIVE_STATUSES = ["queued", "running", "paused", "pause_requested", "stop_requested"];
-
 // --- Типы нарушений ----------------------------------------------------------
-export const VIOLATION_TYPE: Record<string, { label: string; cls: string; dot: string }> = {
-  foreign_word:          { label: "иностр. слово",    cls: "border-bad/40 bg-bad/10 text-bad",   dot: "bg-bad" },
-  cyrillic_loanspelling: { label: "кирилл. англицизм", cls: "border-bad/40 bg-bad/10 text-bad",   dot: "bg-bad" },
-  unrecognized_word:     { label: "не распознано",     cls: "border-border text-muted-foreground", dot: "bg-muted-foreground" },
-  possible_trademark:    { label: "возможный ТЗ",      cls: "border-tm/40 bg-tm/10 text-tm",       dot: "bg-tm" },
-  foreign_phrase:        { label: "иностр. выражение", cls: "border-bad/40 bg-bad/10 text-bad",   dot: "bg-bad" },
+const VIOLATION_TYPE: Record<string, { label: string; cls: string; dot: string }> = {
+  foreign_word:          { label: "Иностранное слово", cls: "text-warn", dot: "bg-warn" },
+  cyrillic_loanspelling: { label: "Заимствование кириллицей", cls: "text-warn", dot: "bg-warn" },
+  unrecognized_word:     { label: "Слово не распознано", cls: "text-muted-foreground", dot: "bg-muted-foreground" },
+  possible_trademark:    { label: "Возможный товарный знак", cls: "text-tm", dot: "bg-tm" },
+  possible_name:         { label: "Возможное имя или название", cls: "text-tm", dot: "bg-tm" },
+  foreign_phrase:        { label: "Иностранное выражение", cls: "text-warn", dot: "bg-warn" },
 };
 
 export function SeverityBadge({ type, className }: { type: string; className?: string }) {
   const t = VIOLATION_TYPE[type] ?? { label: type, cls: "", dot: "bg-muted-foreground" };
   return (
-    <Badge variant="outline" className={cn("gap-1.5 font-medium", t.cls, className)}>
+    <Badge variant="outline" className={cn("max-w-full shrink gap-1.5 rounded-md text-sm whitespace-normal", t.cls, className)}>
       <span className={cn("size-1.5 rounded-full", t.dot)} />
       {t.label}
     </Badge>
@@ -59,7 +84,7 @@ export function LawChips({ normRef }: { normRef?: string | null }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {parts.map((p) => (
-        <span key={p} className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary">
+        <span key={p} className="rounded bg-muted px-2 py-1 text-sm text-muted-foreground">
           {p}
         </span>
       ))}
@@ -72,7 +97,8 @@ export function ConfidenceMeter({ value, className }: { value: number; className
   const pct = Math.round(value * 100);
   const color = pct >= 60 ? "bg-ok" : pct >= 40 ? "bg-warn" : "bg-muted-foreground";
   return (
-    <span className={cn("inline-flex items-center gap-2 text-xs text-muted-foreground", className)}>
+    <span className={cn("inline-flex items-center gap-2 text-sm text-muted-foreground tabular-nums", className)}>
+      <span className="sr-only">Уверенность программы</span>
       <span className="h-1 w-14 overflow-hidden rounded-full bg-muted">
         <span className={cn("block h-full rounded-full", color)} style={{ width: `${pct}%` }} />
       </span>
@@ -87,31 +113,29 @@ export function ConfidenceFilter({
 }: { value: string; onChange: (v: string) => void }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" className="h-8 w-[132px] text-xs">
+      <SelectTrigger aria-label="Фильтр по уверенности программы" className="max-w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="all">все находки</SelectItem>
-        <SelectItem value="60">уверенность ≥ 60%</SelectItem>
-        <SelectItem value="40">уверенность ≥ 40%</SelectItem>
+        <SelectGroup>
+          <SelectItem value="all">Все замечания</SelectItem>
+          <SelectItem value="40">Уверенность от 40%</SelectItem>
+          <SelectItem value="60">Уверенность от 60%</SelectItem>
+        </SelectGroup>
       </SelectContent>
     </Select>
   );
 }
 
-export function confidenceThreshold(v: string): number {
-  return v === "all" ? 0 : parseInt(v, 10);
-}
-
 // --- Страница -----------------------------------------------------------------
 export function PageHeader({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {sub && <p className="mt-1 text-[13px] text-muted-foreground">{sub}</p>}
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0 flex-auto sm:flex-1">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
+        {sub && <p className="mt-2 max-w-prose text-muted-foreground">{sub}</p>}
       </div>
-      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }
@@ -121,8 +145,8 @@ export function EmptyState({ icon, title, hint }: { icon?: React.ReactNode; titl
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
       {icon}
-      <div className="text-sm font-medium text-muted-foreground">{title}</div>
-      {hint && <div className="text-xs text-muted-foreground/70">{hint}</div>}
+      <div className="text-base font-medium">{title}</div>
+      {hint && <div className="max-w-prose text-sm text-wrap text-muted-foreground">{hint}</div>}
     </div>
   );
 }

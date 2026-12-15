@@ -29,13 +29,32 @@ async def init_db() -> None:
     from app.models import Base
 
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
         # WAL-режим для SQLite: конкурентные чтения во время записи сканов
         if settings.database_url.startswith("sqlite"):
             await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
             await conn.exec_driver_sql("PRAGMA synchronous=NORMAL")
             await conn.exec_driver_sql("PRAGMA busy_timeout=5000")
+            # API и воркер могут одновременно открывать старую базу.
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
+        await conn.run_sync(Base.metadata.create_all)
+        if settings.database_url.startswith("sqlite"):
+            await _upgrade_scan_tables(conn)
     await seed_dictionaries()
+
+
+async def _upgrade_scan_tables(conn) -> None:
+    additions = {
+        "scans": {"render_mode": "VARCHAR(12) NOT NULL DEFAULT 'standard'"},
+        "pages": {"http_status": "INTEGER", "fetch_engine": "VARCHAR(20)",
+                  "elapsed_ms": "INTEGER", "links_count": "INTEGER"},
+        "violations": {"location": "VARCHAR(50)", "block_hash": "VARCHAR(64)"},
+    }
+    for table, columns in additions.items():
+        fields = await conn.exec_driver_sql(f"PRAGMA table_info({table})")
+        existing = {row[1] for row in fields}
+        for name, definition in columns.items():
+            if name not in existing:
+                await conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
 
 OFFICIAL_DICTIONARIES = [

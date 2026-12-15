@@ -61,6 +61,7 @@ async def create_scan(body: ScanCreate, db: AsyncSession = Depends(get_db)) -> S
         status="queued",
         max_depth=max_depth,
         max_pages=max_pages,
+        render_mode=body.render_mode,
         stats=stats,
     )
     db.add(scan)
@@ -109,15 +110,7 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)) -> ScanDeta
     out = ScanOut.model_validate(scan)
     detail = ScanDetail(**out.model_dump())
     detail.pages = [
-        PageOut(
-            id=p.id,
-            url=p.url,
-            depth=p.depth,
-            status=p.status,
-            violations_count=counts.get(p.id, 0),
-            text_length=p.text_length,
-            skipped_reason=p.skipped_reason,
-        )
+        PageOut.model_validate(p).model_copy(update={"violations_count": counts.get(p.id, 0)})
         for p in pages
     ]
     return detail
@@ -128,12 +121,24 @@ async def get_scan(scan_id: str, db: AsyncSession = Depends(get_db)) -> ScanDeta
 # группы — это и есть «пример» нарушения.
 _GROUPED_SQL = text(
     """
+    WITH repeated AS (
+        SELECT normal_form, violation_type, block_hash
+        FROM violations
+        WHERE scan_id = :sid AND block_hash IS NOT NULL
+        GROUP BY normal_form, violation_type, block_hash
+        HAVING COUNT(DISTINCT page_id) > 1
+    )
     SELECT v.normal_form, v.violation_type, v.word,
            MAX(v.confidence) AS confidence, v.norm_ref,
            v.context, p.url AS page_url,
+           GROUP_CONCAT(DISTINCT v.location) AS locations,
+           COUNT(DISTINCT r.block_hash) AS repeated_blocks,
+           COUNT(DISTINCT CASE WHEN r.block_hash IS NOT NULL THEN v.page_id END) AS repeated_pages,
            COUNT(*) AS cnt, COUNT(DISTINCT v.page_id) AS pc
     FROM violations v
     LEFT JOIN pages p ON p.id = v.page_id
+    LEFT JOIN repeated r ON r.block_hash = v.block_hash AND r.normal_form = v.normal_form
+                        AND r.violation_type = v.violation_type
     WHERE v.scan_id = :sid
     GROUP BY v.normal_form, v.violation_type
     ORDER BY cnt DESC, pc DESC
@@ -155,6 +160,9 @@ async def _grouped_dicts(db: AsyncSession, scan_id: str) -> list[dict]:
             "page_count": r["pc"],
             "example_context": r["context"] or "",
             "example_url": r["page_url"],
+            "locations": sorted(r["locations"].split(",")) if r["locations"] else [],
+            "repeated_blocks": r["repeated_blocks"],
+            "repeated_pages": r["repeated_pages"],
         }
         for r in rows
     ]
@@ -182,19 +190,31 @@ async def export_scan(
 
     grouped = await _grouped_dicts(db, scan_id)
     rows = export_svc.build_rows(grouped)
-    pages_count = scan.stats.get("pages_processed", 0)
-    total_violations = scan.stats.get("total_violations", 0)
+    stats = scan.stats
+    status = {
+        "completed": "Завершена", "partial": "Завершена частично", "failed": "Ошибка проверки",
+        "stopped": "Остановлена", "paused": "На паузе", "queued": "В очереди",
+    }.get(scan.status, "Проверка продолжается")
+    meta = f"{status} · Обработано страниц: {stats.get('pages_processed', 0)}"
+    if "pages_analyzed" in stats:
+        meta += (f" · Проверено: {stats['pages_analyzed']} · Пропущено: {stats.get('pages_skipped', 0)}"
+                 f" · Ошибок: {stats.get('pages_failed', 0)}")
+        if stats.get("limit_reached"):
+            meta += " · Достигнут лимит страниц"
+        if stats.get("sitemap_timeout"):
+            meta += " · Карта сайта не ответила вовремя"
+        if stats.get("render_warnings"):
+            meta += f" · Возможна неполная загрузка в браузере: {stats['render_warnings']} стр."
+    else:
+        meta += " · Точный охват неизвестен"
+    meta += f" · Замечаний: {stats.get('total_violations', 0)}"
     slug = scan_id[:8]
 
     if format == "xlsx":
-        content = export_svc.to_xlsx(scan.url, rows)
+        content = export_svc.to_xlsx(scan.url, rows, meta)
         media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         ext = "xlsx"
     else:
-        meta = (
-            f"Страниц обработано: {pages_count} · "
-            f"Всего находок: {total_violations}"
-        )
         content = export_svc.to_pdf(scan.url, rows, meta)
         media = "application/pdf"
         ext = "pdf"
@@ -305,6 +325,7 @@ async def get_scan_violations(
             norm_ref=v.norm_ref,
             context=v.context,
             page_url=url,
+            location=v.location,
         )
         for v, url in rows
     ]
@@ -314,7 +335,7 @@ async def get_scan_violations(
 async def scan_stream(scan_id: str):
     """SSE-прогресс сканирования: статус + счётчики раз в секунду."""
     async def events():
-        terminal = {"completed", "failed", "stopped", "paused"}
+        terminal = {"completed", "partial", "failed", "stopped", "paused"}
         last = None
         while True:
             async with SessionLocal() as s:

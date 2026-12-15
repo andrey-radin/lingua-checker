@@ -1,145 +1,95 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { ChevronDown, CircleHelp } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
-  BookOpen, Database, FileSearch, LayoutDashboard, ListChecks, Menu, ShieldCheck,
-} from "lucide-react";
-import { listDictionaries, type DictionariesResponse } from "@/api";
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { fmtNum } from "@/lib/format";
 
-const NAV_WORK = [
-  { to: "/", label: "Дашборд", icon: LayoutDashboard, end: true },
-  { to: "/text", label: "Текст и файлы", icon: FileSearch },
-];
-const NAV_REFS = [
-  { to: "/dictionaries", label: "Словари", icon: BookOpen },
-  { to: "/exceptions", label: "Исключения", icon: ListChecks },
-  { to: "/trademarks", label: "Товарные знаки", icon: ShieldCheck },
+const references = [
+  ["/dictionaries", "Словари"],
+  ["/exceptions", "Исключения"],
+  ["/trademarks", "Товарные знаки"],
 ];
 
-const CRUMBS: [RegExp, string][] = [
-  [/^\/$/, "Дашборд"],
-  [/^\/scan\//, "Скан сайта"],
-  [/^\/text/, "Текст и файлы"],
-  [/^\/dictionaries/, "Словари"],
-  [/^\/exceptions/, "Исключения"],
-  [/^\/trademarks/, "Товарные знаки"],
-];
-
-function NavSection({ title, items }: { title: string; items: typeof NAV_WORK }) {
+function Help() {
   return (
-    <>
-      <div className="px-2.5 pb-1 pt-4 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/70">
-        {title}
-      </div>
-      <div className="flex flex-col gap-0.5">
-        {items.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={"end" in n ? n.end : undefined}
-            className={({ isActive }) =>
-              cn(
-                "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13.5px] font-medium text-muted-foreground transition-colors",
-                "hover:bg-accent hover:text-foreground",
-                isActive && "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary",
-              )
-            }
-          >
-            <n.icon className="size-4 opacity-80" />
-            {n.label}
-          </NavLink>
-        ))}
-      </div>
-    </>
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="ghost" aria-label="Как это работает?" className="ml-auto">
+          <CircleHelp aria-hidden="true" />
+          <span className="hidden lg:inline">Как это работает?</span>
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Как проверить текст</DialogTitle>
+          <DialogDescription>
+            LinguaChecker отмечает иностранные слова и выражения, рядом с которыми может понадобиться перевод.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="border-l-2 border-primary bg-muted p-4">
+          <p><mark>Sale</mark> до воскресенья</p>
+          <p className="mt-2"><strong>Распродажа</strong> до воскресенья</p>
+        </div>
+        <ol className="flex list-decimal flex-col gap-2 pl-5">
+          <li>Укажите адрес сайта или отдельной страницы. Можно также вставить текст или выбрать файл.</li>
+          <li>Откройте замечание и прочитайте фразу целиком. Проверьте, есть ли перевод и подходит ли предложенная замена.</li>
+          <li>Исправьте текст в источнике и запустите проверку ещё раз.</li>
+        </ol>
+        <p className="text-sm text-muted-foreground">Само по себе замечание не означает, что вы нарушили закон.</p>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 export default function AppShell() {
   const { pathname } = useLocation();
-  const [dicts, setDicts] = useState<DictionariesResponse | null>(null);
-  const [navOpen, setNavOpen] = useState(false);
-
+  const current = references.find(([path]) => path === pathname)?.[1];
+  const report = pathname.startsWith("/scan/");
+  const title = current ?? (report ? "Отчёт о проверке" : pathname === "/" ? "Проверка сайта" : "Проверка текста");
   useEffect(() => {
-    listDictionaries().then(setDicts).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    setNavOpen(false);
-  }, [pathname]);
-
-  const crumb = CRUMBS.find(([re]) => re.test(pathname))?.[1] ?? "";
+    document.title = `${title} — LinguaChecker`;
+    window.scrollTo(0, 0);
+    document.getElementById("content")?.focus({ preventScroll: true });
+  }, [title, pathname]);
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Backdrop для мобильного drawer */}
-      {navOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/50 md:hidden"
-          onClick={() => setNavOpen(false)}
-        />
-      )}
-
-      {/* Sidebar: на мобильных — выдвижная панель */}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-[228px] shrink-0 flex-col border-r border-border bg-card px-3 py-4",
-          "transition-transform duration-200 md:static md:z-auto md:translate-x-0",
-          navOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="flex items-center gap-2.5 px-2.5 pb-4">
-          <div className="flex size-[30px] items-center justify-center rounded-lg bg-gradient-to-br from-primary to-[#9a6dff] text-[15px] font-bold text-white">
-            Л
-          </div>
-          <div>
-            <div className="text-sm font-semibold tracking-tight">LinguaChecker</div>
-            <div className="text-[10.5px] text-muted-foreground">проверка по 168-ФЗ</div>
-          </div>
+    <>
+      <a className="sr-only focus:not-sr-only" href="#content">К содержанию</a>
+      <header className="border-b">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 px-4 py-2 sm:gap-x-8 sm:px-8 sm:py-3">
+          <Link to="/" className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <img width="32" height="32" src="/favicon.svg" alt="" />LinguaChecker
+          </Link>
+          <nav className="flex items-center gap-5 max-sm:order-last max-sm:w-full" aria-label="Основное меню">
+            <Link to="/" aria-current={!current ? "location" : undefined}
+              className="py-2 font-medium hover:underline aria-[current=location]:text-primary">Проверки</Link>
+            <DropdownMenu>
+              <DropdownMenuTrigger className={cn("flex items-center gap-1 py-2 font-medium hover:underline", current && "text-primary")}>
+                Справочники <ChevronDown aria-hidden="true" className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuGroup>
+                  {references.map(([to, label]) => (
+                    <DropdownMenuItem key={to} asChild>
+                      <NavLink to={to} className="min-h-10 aria-[current=page]:font-semibold">{label}</NavLink>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </nav>
+          <Help />
         </div>
-
-        <nav className="flex-1">
-          <NavSection title="Работа" items={NAV_WORK} />
-          <NavSection title="Справочники" items={NAV_REFS} />
-        </nav>
-
-        <div className="mt-auto space-y-2 border-t border-border px-2.5 pt-3 text-[11.5px] text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <span className="size-[7px] rounded-full bg-ok shadow-[0_0_6px_rgba(62,207,142,.6)]" />
-            Лексикон: {dicts ? fmtNum(dicts.lexicon_total) : "…"} форм
-          </div>
-          <div className="flex items-center gap-2">
-            <Database className="size-3" />
-            {dicts ? `${dicts.dictionaries.length} словарей` : "словарей…"}
-          </div>
-        </div>
-      </aside>
-
-      {/* Main */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 backdrop-blur md:px-7">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:hidden"
-              onClick={() => setNavOpen(true)}
-              aria-label="Меню"
-            >
-              <Menu className="size-5" />
-            </button>
-            <div className="truncate text-[13px] text-muted-foreground">
-              {crumb && <b className="font-semibold text-foreground">{crumb}</b>}
-            </div>
-          </div>
-          <span className="hidden shrink-0 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground sm:inline">
-            локально · v0.2
-          </span>
-        </header>
-        <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-6 md:px-7">
-            <Outlet />
-          </div>
-        </main>
-      </div>
-    </div>
+      </header>
+      <main id="content" tabIndex={-1} className="mx-auto max-w-6xl px-4 pt-6 pb-16 outline-none sm:px-8 sm:pt-10">
+        <Outlet />
+      </main>
+    </>
   );
 }

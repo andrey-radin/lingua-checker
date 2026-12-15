@@ -165,7 +165,7 @@ async def export_text_check(body: CheckExportRequest) -> Response:
         media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         ext = "xlsx"
     else:
-        meta = f"Токенов: {body.total_tokens} · Всего находок: {total_findings}"
+        meta = f"Замечаний: {total_findings}"
         content = export_svc.to_pdf(source, rows, meta)
         media = "application/pdf"
         ext = "pdf"

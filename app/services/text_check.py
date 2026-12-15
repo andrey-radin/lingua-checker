@@ -1,7 +1,7 @@
 """Проверка произвольного текста и файлов."""
 import io
 import logging
-import re
+from zipfile import BadZipFile
 
 from app.analysis.engine import Finding, analyze_text, tokenize
 from app.analysis.lexicon import Lexicon
@@ -31,10 +31,17 @@ def extract_text_from_file(content: bytes, filename: str) -> str:
     if ext == "docx":
         from docx import Document
 
-        doc = Document(io.BytesIO(content))
+        try:
+            doc = Document(io.BytesIO(content))
+        except (BadZipFile, KeyError, SyntaxError, ValueError) as e:
+            raise ValueError("Не удалось прочитать DOCX. Проверьте формат файла.") from e
         return "\n".join(p.text for p in doc.paragraphs)
     if ext == "pdf":
         from pdfminer.high_level import extract_text
+        from pdfminer.pdfexceptions import PDFException
 
-        return extract_text(io.BytesIO(content))
+        try:
+            return extract_text(io.BytesIO(content))
+        except PDFException as e:
+            raise ValueError("Не удалось прочитать PDF. Проверьте формат и защиту файла.") from e
     raise ValueError(f"Неподдерживаемый формат: {ext or filename}")

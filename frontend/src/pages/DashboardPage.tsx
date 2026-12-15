@@ -1,247 +1,207 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ChevronDown } from "lucide-react";
+import CheckModes from "@/components/CheckModes";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import { toast } from "sonner";
-import {
-  getStats, listScans, startScan,
-  type Scan, type Stats,
-  errDetail,
-} from "@/api";
-import { ACTIVE_STATUSES, SeverityBadge, StatusBadge } from "@/components/ui-bits";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { getStats, listScans, startScan, errDetail, type RenderMode, type Scan, type Stats } from "@/api";
+import { RenderModeSelect, SeverityBadge, StatusBadge } from "@/components/ui-bits";
+import { ACTIVE_STATUSES, renderModes, reportStatus } from "@/lib/checks";
 import { fmtDateShort, fmtNum, hostOf } from "@/lib/format";
 
-function StatCard({ label, value, hint, accent }: { label: string; value: string; hint?: string; accent?: string }) {
+const intervals = [
+  ["none", "Без повтора"], ["24", "Каждый день"], ["168", "Каждую неделю"], ["720", "Каждые 30 дней"],
+];
+
+function SiteForm() {
+  const [url, setUrl] = useState("");
+  const [maxPages, setMaxPages] = useState("50");
+  const [repeat, setRepeat] = useState("none");
+  const [mode, setMode] = useState<RenderMode>("standard");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const navigate = useNavigate();
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const address = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+    try {
+      const parsed = new URL(address);
+      if (!parsed.hostname.includes(".") || address.length > 2048 || /\s/.test(address)) throw new Error();
+    } catch {
+      setError("Проверьте адрес сайта. Например, example.ru или https://example.ru/catalog.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const scan = await startScan(address, Number(maxPages), 2, repeat === "none" ? undefined : Number(repeat), mode);
+      navigate(`/scan/${scan.id}`);
+    } catch (e) {
+      setError(errDetail(e, "Не удалось запустить проверку. Убедитесь, что сервер работает, и попробуйте ещё раз."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Card className="p-4">
-      <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
-      <div className={`text-[26px] font-semibold leading-none tracking-tight tabular-nums ${accent ?? ""}`}>
-        {value}
-      </div>
-      {hint && <div className="mt-1.5 text-[11.5px] text-muted-foreground">{hint}</div>}
-    </Card>
+    <section aria-labelledby="new-check">
+      <CheckModes mode="site" url={url} />
+      <form onSubmit={submit}>
+        <label htmlFor="site" className="font-medium">Адрес сайта</label>
+        <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+          <Input id="site" required inputMode="url" autoComplete="url" placeholder="example.ru" value={url}
+            onChange={e => { setUrl(e.target.value); setError(""); }} className="h-12 md:text-base"
+            aria-describedby={error ? "site-error" : undefined} />
+          <Button size="lg" disabled={busy}>{busy ? "Запускаем…" : "Проверить сайт"}</Button>
+        </div>
+        {error && <p id="site-error" role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+        <details className="group mt-1">
+          <summary className="flex w-fit list-none flex-wrap items-center gap-2 py-3 text-sm text-muted-foreground hover:text-primary">
+            <ChevronDown className="size-4 group-open:rotate-180" aria-hidden="true" />
+            Параметры проверки
+            <span className="group-open:hidden">· {renderModes[mode]} · до {maxPages} стр. · {intervals.find(([id]) => id === repeat)?.[1].toLowerCase()}</span>
+          </summary>
+          <fieldset className="flex min-w-0 flex-wrap gap-4 rounded-lg bg-muted p-4">
+            <RenderModeSelect value={mode} onChange={setMode} />
+            <label className="flex flex-col gap-1 text-sm">Лимит страниц от 1 до 500
+              <Input type="number" min={1} max={500} required value={maxPages} className="bg-background"
+                onInvalid={e => { const panel = e.currentTarget.closest("details"); if (panel) panel.open = true; }}
+                onChange={e => setMaxPages(e.target.value)} />
+            </label>
+            <div className="flex flex-col gap-1 text-sm">
+              <label htmlFor="repeat">Повторять проверку</label>
+              <Select value={repeat} onValueChange={setRepeat}>
+                <SelectTrigger id="repeat" className="w-48 bg-background"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectGroup>
+                  {intervals.map(([id, label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
+                </SelectGroup></SelectContent>
+              </Select>
+            </div>
+          </fieldset>
+        </details>
+      </form>
+    </section>
+  );
+}
+
+function History({ scans }: { scans: Scan[] }) {
+  const [limit, setLimit] = useState(12);
+  if (!scans.length) return <p className="text-muted-foreground">Здесь появится отчёт после запуска первой проверки сайта.</p>;
+  return (
+    <>
+      <Table aria-label="Последние проверки сайтов" className="table-fixed">
+        <TableHeader className="bg-muted text-muted-foreground">
+          <TableRow>
+            <TableHead>Сайт</TableHead>
+            <TableHead className="hidden w-40 md:table-cell">Начало</TableHead>
+            <TableHead className="w-32 sm:w-44">Статус</TableHead>
+            <TableHead className="hidden w-28 text-right sm:table-cell">Страниц</TableHead>
+            <TableHead className="w-28 text-right max-sm:hidden">Замечаний</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {scans.slice(0, limit).map(s => {
+            const pages = s.stats?.pages_processed;
+            const status = reportStatus(s);
+            const count = s.stats?.total_violations == null || (status === "failed" && !s.stats.total_violations) ? "—" : fmtNum(s.stats.total_violations);
+            return (
+              <TableRow key={s.id} className="relative focus-within:bg-accent">
+                <TableCell className="py-3 whitespace-normal">
+                  <Link to={`/scan/${s.id}`} title={s.url} className="block truncate text-base font-medium text-primary after:absolute after:inset-0 hover:underline">
+                    {hostOf(s.url)}<span className="sr-only">, {fmtDateShort(s.created_at)}</span>
+                  </Link>
+                  <span className="text-muted-foreground md:hidden">{fmtDateShort(s.created_at)}</span>
+                </TableCell>
+                <TableCell className="hidden text-muted-foreground md:table-cell">{fmtDateShort(s.created_at)}</TableCell>
+                <TableCell className="whitespace-normal">
+                  <StatusBadge status={status} />
+                  {status === "running" && pages != null && <Progress aria-label="Доля обработанных страниц от лимита" value={Math.min(100, pages * 100 / s.max_pages)} className="mt-1 h-1" />}
+                  <span className="block text-muted-foreground sm:hidden">Замечаний {count}</span>
+                </TableCell>
+                <TableCell className="hidden text-right sm:table-cell">{pages == null ? "—" : fmtNum(pages)}</TableCell>
+                <TableCell className="text-right max-sm:hidden">{count}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      {limit < scans.length && <Button variant="link" onClick={() => setLimit(limit + 12)}>Показать ещё</Button>}
+    </>
+  );
+}
+
+function Statistics() {
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    getStats().then(setStats).catch(() => setFailed(true));
+  }, []);
+  if (failed) return <p role="alert">Не удалось загрузить сводку. Откройте её ещё раз.</p>;
+  if (!stats) return <p role="status">Загружаем сводку…</p>;
+  return (
+    <>
+      <p className="my-3 text-muted-foreground">
+        Проверок {fmtNum(stats.scans_total)} · В работе {fmtNum(stats.scans_active)} · Страниц {fmtNum(stats.pages_total)} · Замечаний {fmtNum(stats.violations_total)}
+      </p>
+      {stats.top_findings.length > 0 && (
+        <Table aria-label="Частые замечания">
+          <TableHeader><TableRow>
+            <TableHead>Слово или выражение</TableHead><TableHead>Тип</TableHead>
+            <TableHead className="text-right">Проверок</TableHead><TableHead className="text-right">Упоминаний</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{stats.top_findings.map(f => (
+            <TableRow key={`${f.word}-${f.violation_type}-${f.normal_form}`}>
+              <TableCell className="whitespace-normal wrap-anywhere">{f.word}</TableCell>
+              <TableCell><SeverityBadge type={f.violation_type} /></TableCell>
+              <TableCell className="text-right">{fmtNum(f.scans)}</TableCell>
+              <TableCell className="text-right">{fmtNum(f.count)}</TableCell>
+            </TableRow>
+          ))}</TableBody>
+        </Table>
+      )}
+    </>
   );
 }
 
 export default function DashboardPage() {
-  const [url, setUrl] = useState("");
-  const [maxPages, setMaxPages] = useState("50");
-  const [rescanHours, setRescanHours] = useState("none");
-  const [scans, setScans] = useState<Scan[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [busy, setBusy] = useState(false);
-  const nav = useNavigate();
-
-  const refresh = useCallback(() => {
-    listScans().then(setScans).catch(() => {});
-    getStats().then(setStats).catch(() => {});
-  }, []);
-
+  const [scans, setScans] = useState<Scan[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [summary, setSummary] = useState(false);
   useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 5000);
-    return () => clearInterval(t);
-  }, [refresh]);
-
-  const hasActive = scans.some((s) => ACTIVE_STATUSES.includes(s.status));
-  useEffect(() => {
-    if (!hasActive) return;
-    const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
-  }, [hasActive, refresh]);
-
-  const submit = async () => {
-    if (!url.trim()) return;
-    setBusy(true);
-    try {
-      const s = await startScan(
-        url.trim(),
-        parseInt(maxPages, 10) || 50,
-        2,
-        rescanHours === "none" ? undefined : parseInt(rescanHours, 10),
-      );
-      toast.success("Сканирование запущено");
-      nav(`/scan/${s.id}`);
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка запуска"));
-    } finally {
-      setBusy(false);
+    let active = true;
+    let timer: number;
+    async function refresh() {
+      let delay = 10000;
+      try {
+        const data = await listScans();
+        if (!active) return;
+        setScans(data);
+        setFailed(false);
+        if (data.some(s => ACTIVE_STATUSES.includes(s.status))) delay = 3000;
+      } catch {
+        if (active) setFailed(true);
+      }
+      if (active) timer = window.setTimeout(refresh, delay);
     }
-  };
-
-  const foreignCount = stats?.top_findings.filter((f) => f.violation_type !== "possible_trademark").length ?? 0;
-  void foreignCount;
-
+    refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
   return (
-    <div>
-      <div className="mb-5">
-        <h1 className="text-xl font-semibold tracking-tight">Дашборд</h1>
-        <p className="mt-1 text-[13px] text-muted-foreground">
-          Сводка по проверкам языкового compliance
-        </p>
-      </div>
-
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label="Сайтов проверено"
-          value={fmtNum(stats?.scans_total ?? 0)}
-          hint={stats?.scans_active ? `· ${stats.scans_active} в работе` : "· все завершены"}
-        />
-        <StatCard
-          label="Страниц обработано"
-          value={fmtNum(stats?.pages_total ?? 0)}
-          hint={`≈ ${fmtNum(Math.round((stats?.chars_analyzed ?? 0) / 6))} слов проанализировано`}
-        />
-        <StatCard
-          label="Находок"
-          value={fmtNum(stats?.violations_total ?? 0)}
-          hint="по всем сканированиям"
-          accent="text-bad"
-        />
-        <StatCard
-          label="База знаний"
-          value={String(stats?.dictionaries_total ?? 0)}
-          hint={`официальных словарей · ${fmtNum(stats?.lexicon_total ?? 0)} форм`}
-        />
-      </div>
-
-      <Card className="mb-6 flex flex-wrap items-center gap-2.5 p-3.5">
-        <Input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-          placeholder="https://example.ru — адрес сайта для проверки"
-          className="h-9 min-w-[200px] flex-1"
-        />
-        <Input
-          value={maxPages}
-          onChange={(e) => setMaxPages(e.target.value.replace(/\D/g, ""))}
-          placeholder="стр."
-          title="Лимит страниц"
-          className="h-9 w-[76px]"
-        />
-        <Select value={rescanHours} onValueChange={setRescanHours}>
-          <SelectTrigger className="h-9 w-[150px]">
-            <SelectValue placeholder="повтор" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">без повтора</SelectItem>
-            <SelectItem value="24">ежедневно</SelectItem>
-            <SelectItem value="168">еженедельно</SelectItem>
-            <SelectItem value="720">ежемесячно</SelectItem>
-          </SelectContent>
-        </Select>
-        <Button onClick={submit} disabled={busy || !url.trim()} className="max-sm:w-full">
-          {busy ? "Запуск…" : "Запустить скан"}
-        </Button>
-        <Button
-          variant="outline"
-          className="max-sm:w-full"
-          onClick={() => nav(`/text?mode=url${url.trim() ? `&u=${encodeURIComponent(url.trim())}` : ""}`)}
-        >
-          Проверить страницу
-        </Button>
-        <Button variant="outline" asChild className="max-sm:w-full">
-          <Link to="/text">Проверить текст</Link>
-        </Button>
-      </Card>
-
-      <div className="mb-3 mt-7 flex items-baseline justify-between">
-        <h2 className="text-[14.5px] font-semibold">Последние сканирования</h2>
-      </div>
-      <Card className="overflow-hidden p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Сайт</TableHead>
-              <TableHead>Статус</TableHead>
-              <TableHead className="hidden w-[110px] sm:table-cell">Прогресс</TableHead>
-              <TableHead className="hidden text-right sm:table-cell">Страниц</TableHead>
-              <TableHead className="text-right">Находок</TableHead>
-              <TableHead className="hidden text-muted-foreground lg:table-cell">Запущен</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {scans.slice(0, 12).map((s) => {
-              const pages = s.stats?.pages_processed ?? 0;
-              const total = s.max_pages || 1;
-              const pct = Math.min(100, Math.round((pages / total) * 100));
-              return (
-                <TableRow
-                  key={s.id}
-                  className="cursor-pointer"
-                  onClick={() => nav(`/scan/${s.id}`)}
-                >
-                  <TableCell>
-                    <div className="font-medium">{hostOf(s.url)}</div>
-                    <div className="font-mono text-[11px] text-muted-foreground">
-                      depth {s.max_depth}
-                    </div>
-                  </TableCell>
-                  <TableCell><StatusBadge status={s.status} /></TableCell>
-                  <TableCell className="hidden sm:table-cell">
-                    <Progress
-                      value={s.status === "completed" ? 100 : pct}
-                      className="h-1"
-                    />
-                  </TableCell>
-                  <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
-                    {pages} / {s.max_pages}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {s.stats?.total_violations ?? 0}
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground lg:table-cell">{fmtDateShort(s.created_at)}</TableCell>
-                </TableRow>
-              );
-            })}
-            {!scans.length && (
-              <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
-                  Сканирований пока нет — запустите первый выше
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Card>
-
-      {!!stats?.top_findings.length && (
-        <>
-          <h2 className="mb-3 mt-7 text-[14.5px] font-semibold">Топ повторяющихся находок</h2>
-          <Card className="overflow-hidden p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Слово / выражение</TableHead>
-                  <TableHead>Тип</TableHead>
-                  <TableHead className="text-right">Сайтов</TableHead>
-                  <TableHead className="text-right">Всего</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {stats.top_findings.map((f) => (
-                  <TableRow key={`${f.normal_form}-${f.violation_type}`}>
-                    <TableCell className="font-mono font-semibold">{f.word}</TableCell>
-                    <TableCell><SeverityBadge type={f.violation_type} /></TableCell>
-                    <TableCell className="text-right tabular-nums text-muted-foreground">{f.scans}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(f.count)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        </>
+    <div className="mx-auto max-w-4xl">
+      <SiteForm />
+      <h2 className="mt-10 mb-4 text-xl font-semibold tracking-tight">Последние проверки сайтов</h2>
+      {failed && <p role="alert" className="mb-3 text-destructive">Не удалось обновить историю. Через несколько секунд попробуем снова.</p>}
+      {scans ? <History scans={scans} /> : !failed && <p role="status">Загружаем историю…</p>}
+      {!!scans?.length && (
+        <details className="mt-5" onToggle={e => setSummary(e.currentTarget.open)}>
+          <summary className="w-fit py-2 font-medium text-primary">Сводка по всем проверкам сайтов</summary>
+          {summary && <Statistics />}
+        </details>
       )}
     </div>
   );

@@ -1,94 +1,81 @@
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
 import { toast } from "sonner";
 import { listDictionaries, reloadDictionaries, type DictionariesResponse } from "@/api";
 import { PageHeader } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { fmtNum } from "@/lib/format";
 
 export default function DictionariesPage() {
   const [data, setData] = useState<DictionariesResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  const refresh = () => listDictionaries().then(setData).catch(() => {});
-  useEffect(() => { refresh(); }, []);
+  function refresh() {
+    return listDictionaries().then((response) => {
+      setData(response);
+      setFailed(false);
+    }).catch(() => setFailed(true));
+  }
+  useEffect(() => { void refresh(); }, []);
 
-  const reload = async () => {
+  async function reload() {
     setBusy(true);
     try {
-      const r = await reloadDictionaries();
-      toast.success(`Лексикон перезагружен: ${fmtNum(r.lexicon_total)} форм`);
-      refresh();
+      const result = await reloadDictionaries();
+      toast.success(`Словари загружены заново. Начальных форм — ${fmtNum(result.lexicon_total)}`);
+      await refresh();
     } catch {
-      toast.error("Ошибка перезагрузки");
+      toast.error("Не удалось заново загрузить словари");
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   return (
-    <div>
-      <PageHeader
-        title="Нормативные словари"
-        sub="Официальные словари ИРЯ РАН · Распоряжения Правительства РФ №1102-р, №757-р, №1406-р"
-      >
+    <div className="min-w-0 text-base">
+      <PageHeader title="Нормативные словари" sub="При проверке сервис сверяет слова с этими словарями.">
         <Button variant="outline" onClick={reload} disabled={busy}>
-          {busy ? "Перезагрузка…" : "Перезагрузить лексикон"}
+          {busy ? "Загружаем словари…" : "Загрузить словари заново"}
         </Button>
       </PageHeader>
-
-      {!data ? (
-        <Skeleton className="h-64 w-full" />
+      {failed ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          Не удалось получить список словарей.
+          <Button variant="outline" onClick={refresh}>Повторить</Button>
+        </div>
+      ) : !data ? (
+        <div role="status"><span className="sr-only">Загружаем список словарей…</span><Skeleton className="h-48" /></div>
       ) : (
         <>
-          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Card className="p-4">
-              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Словарей</div>
-              <div className="text-[26px] font-semibold tabular-nums">{data.dictionaries.length}</div>
-            </Card>
-            <Card className="p-4">
-              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Записей в БД</div>
-              <div className="text-[26px] font-semibold tabular-nums">{fmtNum(data.dictionaries.reduce((a, d) => a + d.word_count, 0))}</div>
-            </Card>
-            <Card className="p-4">
-              <div className="mb-1.5 text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Нормальных форм</div>
-              <div className="text-[26px] font-semibold tabular-nums">{fmtNum(data.lexicon_total)}</div>
-            </Card>
-          </div>
-
-          <Card className="overflow-hidden p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Словарь</TableHead>
-                  <TableHead className="text-right">Записей</TableHead>
-                  <TableHead>Версия</TableHead>
-                  <TableHead>Источник</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.dictionaries.map((d) => (
-                  <TableRow key={d.name}>
-                    <TableCell className="font-medium">{d.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(d.word_count)}</TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">{d.version || "—"}</TableCell>
-                    <TableCell className="max-w-[280px] truncate text-xs text-muted-foreground">{d.source || "—"}</TableCell>
-                  </TableRow>
-                ))}
-                {!data.dictionaries.length && (
-                  <TableRow>
-                    <TableCell colSpan={4} className="py-10 text-center text-muted-foreground">
-                      Словари не загружены — выполните scripts/build_lexicon.py
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </Card>
+          <dl className="flex flex-wrap gap-x-10 gap-y-3 border-y py-4">
+            {[
+              ["Словарей", data.dictionaries.length],
+              ["Записей в словарях", data.dictionaries.reduce((sum, d) => sum + d.word_count, 0)],
+              ["Начальных форм", data.lexicon_total],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="text-xl font-semibold tabular-nums">{fmtNum(Number(value))}</dd>
+              </div>
+            ))}
+          </dl>
+          <ul className="divide-y border-b">
+            {data.dictionaries.map((d) => (
+              <li key={d.name} className="grid gap-2 py-4 [overflow-wrap:anywhere] sm:grid-cols-[1fr_auto] sm:gap-x-6">
+                <h2 className="font-medium">{d.name}</h2>
+                <p className="tabular-nums"><span className="text-sm text-muted-foreground">Записей </span>{fmtNum(d.word_count)}</p>
+                <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground sm:col-span-2">
+                  <span>Версия {d.version || "не указана"}</span>
+                  <span>Источник — {d.source || "не указан"}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {!data.dictionaries.length && (
+            <p className="py-6 [overflow-wrap:anywhere]">Словари пока не загружены. Для первой загрузки запустите <code>scripts/build_lexicon.py</code>.</p>
+          )}
+          <p className="mt-5 text-sm text-muted-foreground">Перечень словарей утверждён распоряжениями Правительства РФ № 1102-р, № 757-р и № 1406-р.</p>
         </>
       )}
     </div>

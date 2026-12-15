@@ -1,8 +1,4 @@
-"""Скрапер сайтов на Scrapling.
-
-Стратегия fetch:
-1. AsyncFetcher (curl_cffi, TLS-фингерпринт браузера) — быстро, для статики.
-2. StealthyFetcher (патченый Chromium) — fallback для JS-сайтов и блокировок.
+"""Скрапер сайтов с HTTP-загрузкой и опциональным рендером в Chromium.
 
 BFS-обход с лимитами глубины/страниц. Каждая страница обрабатывается в своей
 AsyncSession (SQLAlchemy-сессии не потокобезопасны). Состояние краулера
@@ -13,23 +9,24 @@ import hashlib
 import logging
 import re
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from scrapling.fetchers import AsyncFetcher, FetcherSession
 
-from app.analysis.engine import analyze_text
+from app.analysis.engine import analyze_text, mask_code
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Job, Page, Scan, Violation
+from app.scraper.extraction import extract_html
 from app.services import references
 
 logger = logging.getLogger(__name__)
-
-_TEXT_IGNORE_TAGS = ("script", "style", "noscript", "template", "svg", "iframe")
+_scan_http = ContextVar('scan_http', default=AsyncFetcher)
 
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -98,94 +95,151 @@ class FetchResult:
     links: list[str] = field(default_factory=list)
     engine: str = "http"
     error: str | None = None
+    reason: str | None = None
+    locations: list[tuple[int, int, str]] = field(default_factory=list)
+    blocks: list[tuple[int, int, str]] = field(default_factory=list)
+    dynamic: bool = False
+    code_ranges: list[tuple[int, int]] = field(default_factory=list)
 
 
 async def _extract_text_and_links(response) -> tuple[str, list[str]]:
-    try:
-        text = str(
-            response.get_all_text(
-                separator=" ",
-                strip=True,
-                ignore_tags=_TEXT_IGNORE_TAGS,
-                valid_values=True,
-            )
-        )
-    except Exception:
+    source = getattr(response, 'html_content', None) or response.text
+    page = extract_html(str(source), str(response.url))
+    return page.text, page.links
+
+
+async def _render(document) -> tuple[str, str, str | None]:
+    from playwright.async_api import TimeoutError as BrowserTimeout
+    from playwright.async_api import async_playwright
+
+    # Тело уже распаковано. Сохраняем кодировку, CSP и остальные политики документа.
+    headers = {k: v for k, v in document.headers.items() if k.lower() not in {
+        'content-encoding', 'content-length', 'transfer-encoding', 'connection',
+    }}
+
+    async def serve_document(route):
+        await route.fulfill(status=document.status, headers=headers, body=document.body)
+
+    async with async_playwright() as driver:
+        browser = await driver.chromium.launch()
         try:
-            parts = response.css("body").get_all_text(
-                separator=" ", strip=True, ignore_tags=_TEXT_IGNORE_TAGS
-            )
-            text = str(parts)
-        except Exception:
-            text = ""
-
-    links: list[str] = []
-    try:
-        for a in response.css("a"):
+            page = await browser.new_page()
+            # В новой вкладке первый запрос — навигация. Ресурсы и fetch идут в сеть.
+            await page.route('**/*', serve_document, times=1)
+            await page.goto(str(document.url), wait_until='commit', timeout=0)
+            warning = None
+            # Оставляем время на снимок DOM и закрытие браузера даже при малом лимите.
+            wait_ms = min(8000, settings.fetch_timeout_s * 400)
             try:
-                href = a.attrib.get("href")
-            except Exception:
-                href = None
-            if href and not href.lower().startswith(("javascript:", "mailto:", "tel:", "#")):
-                links.append(response.urljoin(href))
-    except Exception as e:
-        logger.debug("link extraction failed: %s", e)
-    return text, links
+                await page.wait_for_load_state('domcontentloaded', timeout=wait_ms)
+            except BrowserTimeout:
+                warning = 'Не дождались DOMContentLoaded, содержимое страницы может быть неполным'
+            else:
+                try:
+                    await page.wait_for_load_state('networkidle', timeout=min(2000, wait_ms))
+                except BrowserTimeout:
+                    warning = 'Сетевые запросы не завершились, содержимое страницы может быть неполным'
+            source = await page.evaluate('''() => {
+                if (!document.body) return '';
+                const copy = document.body.cloneNode(true);
+                const nodes = copy.querySelectorAll('*');
+                document.body.querySelectorAll('*').forEach((el, i) => {
+                    const css = getComputedStyle(el);
+                    if (css.display === 'none' || css.visibility === 'hidden' ||
+                        css.opacity === '0' || css.contentVisibility === 'hidden')
+                        nodes[i].setAttribute('hidden', '');
+                    if (el.placeholder && el.value) nodes[i].removeAttribute('placeholder');
+                });
+                return copy.outerHTML;
+            }''')
+            return page.url, source, warning
+        finally:
+            await browser.close()
 
 
-async def fetch_page(url: str, stealth: bool = False) -> FetchResult:
+async def fetch_page(url: str, stealth: bool = False, *, mode: str = 'fast') -> FetchResult:
+    """Загрузка документа с общим лимитом времени для HTTP-попыток."""
+    if stealth:
+        mode = 'full'
+    engine = 'http'
+    static = None
+
+    def failure(reason: str, error: str) -> FetchResult:
+        if static and static.text and mode == 'standard':
+            static.reason, static.error = reason, error
+            return static
+        return FetchResult(url, False, engine=engine, reason=reason, error=error,
+                           status_code=static.status_code if static else 0)
+
     try:
-        if stealth:
-            from scrapling.fetchers import StealthyFetcher
-
-            resp = await StealthyFetcher.async_fetch(
-                url, timeout=int(settings.fetch_timeout_s * 1000)
-            )
-        else:
-            from scrapling.fetchers import AsyncFetcher
-
-            resp = await AsyncFetcher.get(
-                url,
-                timeout=settings.fetch_timeout_s,
-                headers={"User-Agent": _UA},
-            )
-        status = getattr(resp, "status", 0) or 0
+        client = _scan_http.get()
+        async with asyncio.timeout(settings.fetch_timeout_s):
+            # Один повтор в том же бюджете. Полученный HTTP-ответ всегда окончательный.
+            for attempt in range(2):
+                budget = settings.fetch_timeout_s if attempt else min(10, settings.fetch_timeout_s / 2)
+                try:
+                    async with asyncio.timeout(budget):
+                        response = await client.get(
+                            url, timeout=settings.fetch_timeout_s, retries=1, stealthy_headers=False,
+                        )
+                    break
+                except (TimeoutError, httpx.ConnectTimeout):
+                    if attempt:
+                        raise
+                    logger.info('HTTP timeout, retrying once: %s', url)
+        status = response.status
         if status >= 400:
+            message = {401: 'Требуется авторизация', 403: 'Доступ запрещён',
+                       404: 'Страница не найдена', 429: 'Слишком много запросов'}
             return FetchResult(
-                url=url, ok=False, status_code=status,
-                engine="stealth" if stealth else "http",
+                url, False, status_code=status, engine=engine, reason=f'http_{status}',
+                error=f"HTTP {status}: {message.get(status, 'Ошибка загрузки страницы')}",
             )
-        text, links = await _extract_text_and_links(resp)
-        return FetchResult(
-            url=url, ok=True, status_code=status, text=text, links=links,
-            engine="stealth" if stealth else "http",
-        )
+
+        def extracted(source: str, final_url: str) -> FetchResult:
+            page = extract_html(source, final_url)
+            return FetchResult(
+                url, True, status_code=status, text=page.text, links=page.links, engine=engine,
+                locations=page.locations, blocks=page.blocks, dynamic=page.dynamic,
+                code_ranges=page.code_ranges,
+            )
+
+        static = extracted(response.html_content, str(response.url))
+        if mode == 'fast' or (mode == 'standard' and not (settings.stealth_fallback and static.dynamic)):
+            return static
+        engine = 'browser'
+        async with asyncio.timeout(settings.fetch_timeout_s):
+            final_url, source, warning = await _render(response)
+        rendered = extracted(source, final_url)
+        if warning:
+            if not rendered.text and static.text:
+                rendered = static
+            rendered.reason, rendered.error = 'timeout', warning
+        return rendered
+    except (TimeoutError, httpx.TimeoutException):
+        return failure('timeout', 'Превышено время загрузки страницы')
     except Exception as e:
-        return FetchResult(
-            url=url, ok=False, error=str(e),
-            engine="stealth" if stealth else "http",
-        )
+        if 'timed out' in str(e).lower() or 'curl: (28)' in str(e):
+            return failure('timeout', 'Превышено время загрузки страницы')
+        if engine == 'browser' and (isinstance(e, ImportError) or "Executable doesn't exist" in str(e)):
+            return failure('browser_unavailable', 'Для рендера нужны Playwright и Chromium')
+        reason = 'render_error' if engine == 'browser' else 'fetch_error'
+        detail = (str(e).strip() or type(e).__name__).partition('\n')[0][:250]
+        return failure(reason, f'Не удалось загрузить страницу: {detail}')
 
 
-async def fetch_page_with_fallback(url: str) -> FetchResult:
-    res = await fetch_page(url, stealth=False)
-    needs_stealth = (
-        not res.ok
-        or (res.ok and len(res.text.strip()) < 200 and settings.stealth_fallback)
-    )
-    if needs_stealth and settings.stealth_fallback:
-        res2 = await fetch_page(url, stealth=True)
-        if res2.ok and len(res2.text) > len(res.text):
-            return res2
-        if not res.ok:
-            return res2
-    return res
+async def fetch_page_with_fallback(url: str, mode: str = 'standard') -> FetchResult:
+    if mode not in {'fast', 'standard', 'full'}:
+        raise ValueError(f'Неизвестный режим загрузки: {mode}')
+    return await fetch_page(url, mode=mode)
 
 
 # ---------------------------------------------------------------------------
 # Sitemap
 # ---------------------------------------------------------------------------
 async def urls_from_sitemap(start_url: str) -> list[str]:
+    from html import unescape
+
     parsed = urlparse(start_url)
     base = f"{parsed.scheme}://{parsed.netloc}"
     sitemap_urls: list[str] = []
@@ -201,12 +255,16 @@ async def urls_from_sitemap(start_url: str) -> list[str]:
     if not sitemap_urls:
         sitemap_urls = [f"{base}/sitemap.xml"]
 
-    found: set[str] = set()
+    found: list[str] = []
     try:
         async with httpx.AsyncClient(
             timeout=20, verify=True, headers={"User-Agent": _UA}, follow_redirects=True
         ) as c:
-            for s_url in sitemap_urls[:5]:
+            requested = set()
+            for s_url in list(dict.fromkeys(sitemap_urls))[:5]:
+                if s_url in requested:
+                    continue
+                requested.add(s_url)
                 try:
                     r = await c.get(s_url)
                     if r.status_code != 200:
@@ -216,156 +274,190 @@ async def urls_from_sitemap(start_url: str) -> list[str]:
                     if "<sitemap>" in r.text:
                         for sub in locs[:20]:
                             try:
-                                r2 = await c.get(sub.strip())
+                                child = unescape(sub.strip())
+                                if child in requested:
+                                    continue
+                                requested.add(child)
+                                r2 = await c.get(child)
                                 if r2.status_code == 200:
-                                    found.update(
+                                    found.extend(
                                         x.strip()
                                         for x in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", r2.text)
                                     )
                             except Exception:
                                 continue
                     else:
-                        found.update(x.strip() for x in locs)
+                        found.extend(x.strip() for x in locs)
                 except Exception as e:
                     logger.debug("sitemap %s failed: %s", s_url, e)
     except Exception as e:
         logger.warning("sitemap fetch failed: %s", e)
 
-    return [
-        u for u in found
-        if urlparse(u).netloc == parsed.netloc and not is_excluded_url(u)
-    ]
+    return list(dict.fromkeys(
+        url for raw in found if (url := _crawl_url(unescape(raw), parsed.netloc))
+    ))
+
+
+def _crawl_url(raw: str, domain: str, *, seed: bool = False) -> str | None:
+    try:
+        parsed = urlparse(raw.strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in ('http', 'https') or parsed.netloc.lower() != domain.lower():
+        return None
+    query = '&'.join(
+        part for part in parsed.query.split('&') if not part.lower().startswith('utm_')
+    )
+    url = parsed._replace(netloc=domain, query=query, fragment='').geturl()
+    return url if seed or not is_excluded_url(url) else None
+
+
+def _url_key(url: str) -> str:
+    # Серверу отправляем исходный путь. Слеш убираем только при сравнении адресов.
+    parsed = urlparse(url)
+    return parsed._replace(path=parsed.path.rstrip('/')).geturl()
 
 
 # ---------------------------------------------------------------------------
-# Обработка одной страницы (своя сессия БД)
+# Обработка страницы. Весь пакет сохраняется вместе с очередью.
 # ---------------------------------------------------------------------------
 @dataclass
 class PageOutcome:
-    url: str
-    depth: int
-    ok: bool
-    status_code: int = 0
-    text_len: int = 0
-    links: list[str] = field(default_factory=list)
-    engine: str = "http"
-    error: str | None = None
-    violations_count: int = 0
+    page: Page
+    links: list[str]
 
 
 async def process_one_page(
     scan_id: str,
     url: str,
     depth: int,
-    max_depth: int,
-    base_domain: str,
     lexicon,
+    mode: str,
 ) -> PageOutcome:
-    """Fetch + анализ + запись в БД. Возвращает исход для главного цикла."""
     await asyncio.sleep(settings.page_delay_s)
-    res = await fetch_page_with_fallback(url)
-
-    page_status = "ok" if res.ok else ("blocked" if res.status_code >= 400 else "error")
+    clock = asyncio.get_running_loop().time
+    started = clock()
+    try:
+        res = await fetch_page_with_fallback(url, mode=mode)
+    except (TimeoutError, httpx.TimeoutException):
+        res = FetchResult(url=url, ok=False, reason='timeout')
+    except Exception as exc:
+        logger.exception('Fetch failed for %s', url)
+        res = FetchResult(url=url, ok=False, error=str(exc))
+    elapsed_ms = round((clock() - started) * 1000)
     text = res.text if res.ok else ""
-    content_hash = (
-        hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest() if text else None
-    )
-
-    violations_count = 0
-    page_id = str(uuid.uuid4())
-
-    async with SessionLocal() as s:
-        # Дедуп: URL мог быть вставлен при resume/гонке
-        exists = (
-            await s.execute(
-                select(Page.id).where(Page.scan_id == scan_id, Page.url == url)
+    analysis_text = mask_code(text, res.code_ranges)
+    status, reason = 'ok', res.reason
+    findings = []
+    if not res.ok:
+        reason = res.reason
+        if not reason and res.status_code >= 400:
+            reason = f'http_{res.status_code}'
+        if not reason:
+            reason = 'timeout' if re.search('timeout|timed out', res.error or '', re.I) else 'fetch_error'
+        status = 'blocked' if res.status_code in (401, 403, 429) or reason == 'blocked' else 'error'
+    elif not text.strip():
+        status, reason = 'skipped', 'empty_text'
+    elif not is_russian_text(analysis_text):
+        status, reason = 'skipped', 'non_russian'
+    else:
+        try:
+            findings = analyze_text(
+                text, lexicon, exceptions=references.get_exceptions(), analysis_text=analysis_text,
+                trademarks=references.get_trademarks(),
             )
-        ).scalar_one_or_none()
-        if exists is None:
-            page = Page(
-                id=page_id,
-                scan_id=scan_id,
-                url=url,
-                depth=depth,
-                status=page_status,
-                content_hash=content_hash,
-                text_length=len(text),
-            )
-            s.add(page)
+        except Exception:
+            logger.exception('Analysis failed for %s', url)
+            status, reason = 'error', 'analysis_error'
 
-            if text and page_status == "ok" and is_russian_text(text):
-                findings = analyze_text(
-                    text,
-                    lexicon,
-                    exceptions=references.get_exceptions(),
-                    trademarks=references.get_trademarks(),
-                )
-                if findings:
-                    s.add_all(
-                        Violation(
-                            id=str(uuid.uuid4()),
-                            scan_id=scan_id,
-                            page_id=page_id,
-                            word=f.word,
-                            normal_form=f.normal_form,
-                            violation_type=f.violation_type,
-                            confidence=f.confidence,
-                            norm_ref=f.norm_ref,
-                            context=f.context[:1000],
-                        )
-                        for f in findings
-                    )
-                    violations_count = len(findings)
-            await s.commit()
-
-    # Собираем ссылки только если можно углубляться
-    links: list[str] = []
-    if res.ok and depth < max_depth:
-        for link in res.links:
-            link = link.split("#")[0].rstrip("/")
-            if urlparse(link).netloc == base_domain and not is_excluded_url(link):
-                links.append(link)
-
-    return PageOutcome(
-        url=url,
-        depth=depth,
-        ok=res.ok,
-        status_code=res.status_code,
-        text_len=len(text),
-        links=links,
-        engine=res.engine,
-        error=res.error,
-        violations_count=violations_count,
+    page = Page(
+        scan_id=scan_id, url=url, depth=depth, status=status, skipped_reason=reason,
+        fetch_engine=res.engine, http_status=res.status_code or None, elapsed_ms=elapsed_ms,
+        links_count=len(res.links), text_length=len(text),
+        content_hash=hashlib.sha256(text.encode('utf-8', errors='ignore')).hexdigest() if text else None,
     )
+    for f in findings:
+        location = next((label for a, b, label in res.locations if a <= f.position < b), None)
+        block = next((key for a, b, key in res.blocks if a <= f.position < b), None)
+        page.violations.append(Violation(
+            scan_id=scan_id, word=f.word, normal_form=f.normal_form,
+            violation_type=f.violation_type, confidence=f.confidence, norm_ref=f.norm_ref,
+            context=f.context[:1000], location=location, block_hash=block,
+        ))
+    return PageOutcome(page, res.links if res.ok else [])
 
 
 # ---------------------------------------------------------------------------
 # Главный цикл
 # ---------------------------------------------------------------------------
-async def _scan_status(scan_id: str) -> str:
-    async with SessionLocal() as s:
-        st = await s.execute(select(Scan.status).where(Scan.id == scan_id))
-        return st.scalar_one_or_none() or "failed"
+_CONTROL = {'pause_requested': 'paused', 'stop_requested': 'stopped',
+            'paused': 'paused', 'stopped': 'stopped'}
+
+
+def _count_page(stats: dict, status: str, reason: str | None, text_length: int) -> None:
+    stats['pages_processed'] += 1
+    if status in ('ok', 'skipped') or reason == 'analysis_error':
+        stats['pages_loaded'] += 1
+    if status == 'ok':
+        stats['pages_analyzed'] += 1
+        stats['chars_analyzed'] += text_length
+        if reason:
+            stats['render_warnings'] += 1
+    elif status == 'skipped':
+        stats['pages_skipped'] += 1
+    else:
+        stats['pages_failed'] += 1
 
 
 async def _persist_progress(
-    scan_id: str, job_id: str, stats: dict, state: dict | None = None
-) -> None:
+    scan_id: str, job_id: str, stats: dict, state: dict, pages: list[Page],
+) -> str:
     async with SessionLocal() as s:
+        s.add_all(pages)
+        await s.flush()
         scan = await s.get(Scan, scan_id)
-        if scan:
-            scan.stats = dict(stats)
-            if state is not None:
-                scan.crawler_state = state
+        if not scan:
+            return 'failed'
+        status = _CONTROL.get(scan.status, 'running')
+        if status == 'running' and (not state['queue'] or stats['limit_reached']):
+            if not stats['pages_analyzed']:
+                status = 'failed'
+            elif stats['pages_failed'] or stats['pages_skipped'] or stats['render_warnings']:
+                status = 'partial'
+            else:
+                status = 'completed'
+        if not (scan.stats or {}).get('rescan_hours'):
+            stats.pop('rescan_hours', None)
+        stats['status_detail'] = status
+        scan.stats = dict(stats)
+        scan.status = status
+        if status not in ('paused', 'running'):
+            scan.finished_at = datetime.now(timezone.utc)
+        scan.crawler_state = state
         job = await s.get(Job, job_id)
         if job:
             job.progress = dict(stats)
             job.updated_at = datetime.now(timezone.utc)
         await s.commit()
+        return status
 
 
 async def run_site_scan(scan_id: str, job_id: str, lexicon) -> str:
+    # Задачи одного обхода используют общий пул соединений. При возобновлении
+    # создаём новый пул, прогресс по-прежнему читается из БД.
+    async with FetcherSession(stealthy_headers=False, retries=1) as client:
+        token = _scan_http.set(client)
+        try:
+            return await _run_site_scan(scan_id, job_id, lexicon)
+        finally:
+            _scan_http.reset(token)
+
+
+async def _run_site_scan(scan_id: str, job_id: str, lexicon) -> str:
     """Полный цикл сканирования. Возвращает финальный статус."""
+    from collections import deque
+    from sqlalchemy import func
+
     async with SessionLocal() as s:
         scan = await s.get(Scan, scan_id)
         if scan is None:
@@ -373,140 +465,89 @@ async def run_site_scan(scan_id: str, job_id: str, lexicon) -> str:
         start_url = scan.url
         max_depth = scan.max_depth
         max_pages = scan.max_pages
+        mode = scan.render_mode
         prev_state = scan.crawler_state or {}
         prev_stats = scan.stats or {}
 
-    base_domain = urlparse(start_url).netloc
-
-    visited: set[str] = set(prev_state.get("visited", []))
-    queue: list[list] = [list(x) for x in prev_state.get("queue", [])]
-    processed = int(prev_stats.get("pages_processed", 0))
-    total_violations = int(prev_stats.get("total_violations", 0))
-
-    stats = {
-        "pages_processed": processed,
-        "total_violations": total_violations,
-        "queue_size": len(queue),
-        "status_detail": "running",
-    }
-    # служебные ключи серии автопроверки не должны затираться прогрессом
-    for k in ("rescan_hours", "series_id"):
-        if prev_stats.get(k) is not None:
-            stats[k] = prev_stats[k]
-
-    async with SessionLocal() as s:
-        scan = await s.get(Scan, scan_id)
-        scan.status = "running"
-        if not scan.started_at:
-            scan.started_at = datetime.now(timezone.utc)
+        control = _CONTROL.get(scan.status)
+        if not control:
+            scan.status = 'running'
+            scan.finished_at = None
+            scan.started_at = scan.started_at or datetime.now(timezone.utc)
+        saved = (await s.execute(select(Page.url, Page.status, Page.skipped_reason, Page.text_length)
+                                 .where(Page.scan_id == scan_id))).all()
+        violations = await s.scalar(select(func.count(Violation.id)).where(Violation.scan_id == scan_id))
         await s.commit()
 
-    sem = asyncio.Semaphore(settings.max_concurrency)
-    pending: set[asyncio.Task] = set()
-    final_status: str | None = None
-    since_save = 0
+    stats = dict(prev_stats, pages_processed=0, pages_analyzed=0, pages_loaded=0,
+                 pages_failed=0, pages_skipped=0, render_warnings=0, chars_analyzed=0,
+                 total_violations=violations)
+    domain = urlparse(start_url).netloc
+    visited = set()
+    for raw, status, reason, length in saved:
+        visited.add(_crawl_url(raw, domain, seed=True) or raw)
+        _count_page(stats, status, reason, length)
+    discovered = {_url_key(url) for url in visited}
+    queue = deque()
 
-    # Sitemap-first
-    if not queue and max_depth > 0:
+    def enqueue(raw: str, depth: int, *, seed: bool = False) -> None:
+        if depth > max_depth:
+            return
+        url = _crawl_url(raw, domain, seed=seed)
+        if url and (key := _url_key(url)) not in discovered:
+            discovered.add(key)
+            queue.append([url, depth])
+
+    enqueue(start_url, 0, seed=True)
+    for raw, depth in prev_state.get('queue', []):
+        enqueue(raw, depth)
+    # Старые снимки помечали запущенные задачи посещёнными до записи Page.
+    for raw in prev_state.get('visited', []):
+        enqueue(raw, 1)
+    seeded = prev_state.get('seeded', bool(saved or prev_state.get('queue')))
+    if not control and not seeded and max_depth > 0 and max_pages > 1:
         try:
-            sm = await urls_from_sitemap(start_url)
-            stats["total_discovered"] = len(sm)
-            for u in sm[:max_pages]:
-                queue.append([u, 0])
-            logger.info("scan %s: %d urls from sitemap", scan_id, len(sm))
+            # Ограничение на весь поиск, включая дочерние карты сайта.
+            async with asyncio.timeout(min(8.0, settings.fetch_timeout_s)):
+                sitemap = await urls_from_sitemap(start_url)
+            for raw in sitemap:
+                enqueue(raw, 0)
+        except TimeoutError:
+            stats['sitemap_timeout'] = True
+            logger.info('scan %s: sitemap timed out, following links', scan_id)
         except Exception as e:
             logger.warning("scan %s: sitemap failed: %s", scan_id, e)
-    if not queue:
-        queue.append([start_url, 0])
+        seeded = True
 
-    async def check_control() -> str | None:
-        st = await _scan_status(scan_id)
-        if st == "stop_requested":
-            return "stopped"
-        if st == "pause_requested":
-            return "paused"
-        return None
+    concurrency = max(1, settings.max_concurrency)
+    sem = asyncio.Semaphore(concurrency)
 
-    while (queue or pending) and processed < max_pages:
-        ctl = await check_control()
-        if ctl:
-            final_status = ctl
-            break
+    async def process(url: str, depth: int) -> PageOutcome:
+        async with sem:
+            return await process_one_page(scan_id, url, depth, lexicon, mode)
 
-        while (
-            queue
-            and len(pending) < settings.max_concurrency * 2
-            and processed + len(pending) < max_pages
-        ):
-            url, depth = queue.pop(0)
-            if url not in visited:
-                visited.add(url)
-                pending.add(
-                    asyncio.create_task(
-                        _bounded_process(scan_id, url, depth, max_depth, base_domain, lexicon, sem=sem)
-                    )
-                )
+    pages = []
+    while True:
+        remaining = max_pages - stats['pages_processed']
+        stats.update(queue_size=len(queue), total_discovered=len(discovered),
+                     limit_reached=remaining <= 0 and bool(queue))
+        state = {'visited': sorted(visited), 'queue': list(queue), 'seeded': seeded}
+        status = await _persist_progress(scan_id, job_id, stats, state, pages)
+        if status != 'running':
+            return status
 
-        if not pending:
-            break
-
-        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        new_links: list[tuple[str, int]] = []
-        for t in done:
-            try:
-                out: PageOutcome = t.result()
-            except Exception as e:
-                logger.error("scan %s: page task failed: %s", scan_id, e)
-                continue
-            processed += 1
-            total_violations += out.violations_count
-            stats["pages_processed"] = processed
-            stats["total_violations"] = total_violations
-            stats["last_url"] = out.url
-            stats["queue_size"] = len(queue) + len(pending)
-            if out.ok and out.depth < max_depth:
-                for link in out.links:
-                    if link not in visited:
-                        visited.add(link)
-                        new_links.append((link, out.depth + 1))
-        queue.extend([list(x) for x in new_links])
-
-        since_save += len(done)
-        if since_save >= 10:
-            await _persist_progress(
-                scan_id, job_id, stats,
-                state={"visited": sorted(visited), "queue": queue},
-            )
-            since_save = 0
-
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
-
-    if final_status is None:
-        final_status = (await check_control()) or "completed"
-
-    await _persist_progress(
-        scan_id,
-        job_id,
-        {**stats, "status_detail": final_status},
-        state={"visited": sorted(visited), "queue": queue},
-    )
-
-    async with SessionLocal() as s:
-        scan = await s.get(Scan, scan_id)
-        scan.status = final_status
-        if final_status in ("completed", "stopped", "failed"):
-            scan.finished_at = datetime.now(timezone.utc)
-        scan.stats = {**stats, "status_detail": final_status}
-        await s.commit()
-
-    logger.info(
-        "scan %s: %s (%d pages, %d violations)",
-        scan_id, final_status, processed, total_violations,
-    )
-    return final_status
-
-
-async def _bounded_process(*args, sem: asyncio.Semaphore):
-    async with sem:
-        return await process_one_page(*args)
+        # gather сохраняет порядок очереди независимо от скорости загрузки.
+        size = min(len(queue), remaining, concurrency * 2)
+        batch = [queue.popleft() for _ in range(size)]
+        outcomes = await asyncio.gather(*(process(url, depth) for url, depth in batch))
+        pages = []
+        for outcome in outcomes:
+            page = outcome.page
+            pages.append(page)
+            visited.add(page.url)
+            _count_page(stats, page.status, page.skipped_reason, page.text_length)
+            stats['total_violations'] += len(page.violations)
+            stats['last_url'] = page.url
+            if page.depth < max_depth:
+                for link in outcome.links:
+                    enqueue(link, page.depth + 1)

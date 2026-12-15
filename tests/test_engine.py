@@ -19,9 +19,10 @@ def test_capitalized_latin_is_trademark_hint():
     assert any(f.word == "MyShop" for f in tm)
 
 
-def test_static_exceptions_skipped():
+def test_online_is_reviewable_but_site_is_assimilated():
     findings = analyze_text("Заходите на сайт online в любое время.", _lex())
-    assert not [f for f in findings if f.normal_form in ("online", "сайт")]
+    assert any(f.normal_form == "online" and f.violation_type == "foreign_word" for f in findings)
+    assert not any(f.normal_form == "сайт" for f in findings)
 
 
 def test_cyrillic_assimilated_not_flagged():

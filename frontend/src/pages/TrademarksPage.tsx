@@ -1,119 +1,113 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { addTrademark, deleteTrademark, errDetail, listTrademarks, type Trademark } from "@/api";
+import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import { toast } from "sonner";
-import {
-  addTrademark, deleteTrademark, listTrademarks, type Trademark,
-  errDetail,
-} from "@/api";
-import { EmptyState, PageHeader } from "@/components/ui-bits";
 
 export default function TrademarksPage() {
   const [items, setItems] = useState<Trademark[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [word, setWord] = useState("");
   const [note, setNote] = useState("");
   const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const refresh = () => listTrademarks().then(setItems).catch(() => {});
-  useEffect(() => { refresh(); }, []);
+  function refresh() {
+    return listTrademarks().then((response) => {
+      setItems(response);
+      setFailed(false);
+    }).catch(() => setFailed(true));
+  }
+  useEffect(() => { void refresh(); }, []);
 
-  const add = async () => {
-    if (!word.trim()) return;
+  async function add() {
+    if (busy || !word.trim()) return;
+    setBusy(true);
     try {
       await addTrademark(word.trim(), note.trim() || undefined);
-      setWord(""); setNote(""); setOpened(false);
-      toast.success("Товарный знак добавлен");
-      refresh();
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка"));
+      setWord("");
+      setNote("");
+      setOpened(false);
+      toast.success("Товарный знак добавлен в список");
+      await refresh();
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось добавить товарный знак"));
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const del = async (id: string) => {
-    await deleteTrademark(id);
-    refresh();
-  };
+  async function remove(item: Trademark) {
+    setBusy(true);
+    try {
+      await deleteTrademark(item.id);
+      setItems((prev) => prev?.filter((t) => t.id !== item.id) ?? null);
+      toast.success(`«${item.word}» удалено из списка`);
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось удалить товарный знак"));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div>
-      <PageHeader
-        title="Товарные знаки"
-        sub="Зарегистрированные обозначения и фирменные наименования — не считаются нарушениями"
-      >
-        <Button onClick={() => setOpened(true)}>+ Добавить ТЗ</Button>
+    <div className="min-w-0 text-base">
+      <PageHeader title="Товарные знаки" sub="При следующих проверках сервис пропустит слова, которые совпадают с обозначениями из списка.">
+        <Dialog open={opened} onOpenChange={setOpened}>
+          <DialogTrigger asChild><Button>Добавить товарный знак</Button></DialogTrigger>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Новый товарный знак</DialogTitle>
+              <DialogDescription>Укажите обозначение так, как оно встречается в тексте.</DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-4 text-base" onSubmit={(event) => { event.preventDefault(); void add(); }}>
+              <div className="grid gap-2">
+                <label htmlFor="mark">Обозначение</label>
+                <Input id="mark" required className="md:text-base" value={word} onChange={(e) => setWord(e.target.value)} />
+              </div>
+              <div className="grid gap-2">
+                <label htmlFor="note">Примечание <span className="text-sm text-muted-foreground">(необязательно)</span></label>
+                <Input id="note" className="md:text-base" value={note} onChange={(e) => setNote(e.target.value)} />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setOpened(false)}>Отмена</Button>
+                <Button type="submit" disabled={busy || !word.trim()}>Добавить</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </PageHeader>
-
-      <Card className="overflow-hidden p-0">
-        {!items ? (
-          <div className="space-y-2 p-4"><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /></div>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Обозначение</TableHead>
-                <TableHead>Норм. форма</TableHead>
-                <TableHead>Примечание</TableHead>
-                <TableHead className="w-[100px]" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((t) => (
-                <TableRow key={t.id}>
-                  <TableCell className="font-mono font-semibold">{t.word}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{t.normal_form}</TableCell>
-                  <TableCell className="max-w-[300px] truncate text-muted-foreground">{t.note || "—"}</TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" className="text-bad hover:text-bad" onClick={() => del(t.id)}>
-                      Удалить
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-              {!items.length && (
-                <TableRow>
-                  <TableCell colSpan={4}>
-                    <EmptyState title="Товарных знаков нет" hint="Добавьте обозначения, которые не должны флаговаться" />
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
-
-      <Dialog open={opened} onOpenChange={setOpened}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Новый товарный знак</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <Input
-              autoFocus
-              placeholder="Обозначение, напр. Melkom"
-              value={word}
-              onChange={(e) => setWord(e.currentTarget.value)}
-            />
-            <Input
-              placeholder="Примечание (необязательно)"
-              value={note}
-              onChange={(e) => setNote(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && add()}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpened(false)}>Отмена</Button>
-            <Button onClick={add}>Сохранить</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {failed ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          Не удалось загрузить товарные знаки.
+          <Button variant="outline" onClick={refresh}>Повторить</Button>
+        </div>
+      ) : !items ? (
+        <div role="status"><span className="sr-only">Загружаем товарные знаки…</span><Skeleton className="h-24" /></div>
+      ) : !items.length ? (
+        <p className="border-y py-8 text-center text-muted-foreground">В списке пока нет товарных знаков.</p>
+      ) : (
+        <ul className="divide-y border-y">
+          {items.map((item) => (
+            <li key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-3">
+              <div className="grid gap-1 [overflow-wrap:anywhere] md:grid-cols-2 md:gap-5">
+                <div>
+                  <h2 className="font-medium">{item.word}</h2>
+                  <p className="text-sm text-muted-foreground">Начальная форма — {item.normal_form}</p>
+                </div>
+                {item.note && <p className="text-muted-foreground">{item.note}</p>}
+              </div>
+              <Button variant="ghost" className="text-bad hover:text-bad" disabled={busy}
+                aria-label={`Удалить «${item.word}» из списка`} onClick={() => remove(item)}>Удалить</Button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

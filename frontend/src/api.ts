@@ -15,13 +15,32 @@ export function errDetail(e: unknown, fallback = "Ошибка"): string {
 }
 
 // --- Сканирования -----------------------------------------------------------
+export type RenderMode = "standard" | "fast" | "full";
+
+export interface ScanStats {
+  pages_analyzed?: number;
+  pages_loaded?: number;
+  pages_failed?: number;
+  pages_skipped?: number;
+  sitemap_timeout?: boolean;
+  total_discovered?: number;
+  limit_reached?: boolean;
+  pages_processed?: number;
+  total_violations?: number;
+  chars_analyzed?: number;
+  last_url?: string | null;
+  rescan_hours?: number;
+  error?: string;
+}
+
 export interface Scan {
   id: string;
   url: string;
   status: string;
   max_depth: number;
   max_pages: number;
-  stats: Record<string, any>;
+  render_mode?: RenderMode | null;
+  stats: ScanStats;
   created_at: string;
   started_at?: string | null;
   finished_at?: string | null;
@@ -31,10 +50,14 @@ export interface PageInfo {
   id: string;
   url: string;
   depth: number;
-  status: string;
+  status: "ok" | "error" | "blocked" | "skipped";
   violations_count: number;
   text_length: number;
   skipped_reason?: string | null;
+  fetch_engine?: string | null;
+  http_status?: number | null;
+  elapsed_ms?: number | null;
+  links_count?: number | null;
 }
 
 export interface ScanDetail extends Scan {
@@ -50,6 +73,7 @@ export interface Violation {
   norm_ref?: string | null;
   context: string;
   page_url?: string | null;
+  location?: string | null;
 }
 
 export interface ScanGroupedItem {
@@ -60,6 +84,9 @@ export interface ScanGroupedItem {
   norm_ref?: string | null;
   count: number;
   page_count: number;
+  locations?: string[];
+  repeated_pages?: number;
+  repeated_blocks?: number;
   example_context: string;
   example_url?: string | null;
 }
@@ -83,8 +110,8 @@ export interface ScanDiff {
   items: ScanDiffItem[];
 }
 
-export async function startScan(url: string, max_pages = 50, max_depth = 2, rescan_hours?: number) {
-  const { data } = await api.post<Scan>("/scans", { url, max_pages, max_depth, rescan_hours });
+export async function startScan(url: string, max_pages = 50, max_depth = 2, rescan_hours?: number, render_mode: RenderMode = "standard") {
+  const { data } = await api.post<Scan>("/scans", { url, max_pages, max_depth, rescan_hours, render_mode });
   return data;
 }
 

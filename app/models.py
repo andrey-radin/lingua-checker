@@ -66,6 +66,7 @@ class Scan(Base):
     )  # queued/running/paused/stopped/completed/failed
     max_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     max_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    render_mode: Mapped[str] = mapped_column(String(12), default="standard", server_default="standard")
     # Прогресс краулера — в БД, переживает рестарт процесса
     crawler_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     stats: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
@@ -100,6 +101,10 @@ class Page(Base):
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     text_length: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    fetch_engine: Mapped[str | None] = mapped_column(String(20))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer)
+    links_count: Mapped[int | None] = mapped_column(Integer)
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -137,6 +142,8 @@ class Violation(Base):
     # Ссылка на норму права, которую потенциально нарушает слово
     norm_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
     context: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    location: Mapped[str | None] = mapped_column(String(50))
+    block_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

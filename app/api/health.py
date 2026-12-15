@@ -34,7 +34,7 @@ async def stats(db: AsyncSession = Depends(get_db)) -> StatsOut:
         await db.execute(select(func.count(Violation.id)))
     ).scalar_one()
     chars_analyzed = (
-        await db.execute(select(func.coalesce(func.sum(Page.text_length), 0)))
+        await db.execute(select(func.coalesce(func.sum(Page.text_length), 0)).where(Page.status == "ok"))
     ).scalar_one()
     dicts_total = (
         await db.execute(select(func.count(DictionaryMeta.id)))

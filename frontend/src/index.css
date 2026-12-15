@@ -3,31 +3,31 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: #0b0c0f;
-  --foreground: #e8eaf0;
-  --card: #101216;
-  --card-foreground: #e8eaf0;
-  --popover: #15181e;
-  --popover-foreground: #e8eaf0;
-  --primary: #6d7cff;
+  --background: #fff;
+  --foreground: #192b40;
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --primary: #1456ae;
   --primary-foreground: #ffffff;
-  --secondary: #1a1d24;
-  --secondary-foreground: #a7adba;
-  --muted: #15181e;
-  --muted-foreground: #6b7280;
-  --accent: #1a1d24;
-  --accent-foreground: #e8eaf0;
-  --destructive: #f26d6d;
+  --secondary: #edf2f8;
+  --secondary-foreground: var(--foreground);
+  --muted: #f4f7fa;
+  --muted-foreground: #52647a;
+  --accent: #eaf2fd;
+  --accent-foreground: #103f81;
+  --destructive: #b22832;
   --destructive-foreground: #ffffff;
-  --border: #23262f;
-  --input: #2e323d;
-  --ring: #6d7cff;
-  --radius: 10px;
+  --border: #d9e1eb;
+  --input: #8191a6;
+  --ring: var(--primary);
+  --radius: 8px;
 
-  --ok: #3ecf8e;
-  --warn: #f5b83d;
-  --bad: #f26d6d;
-  --tm: #f0a35e;
+  --ok: #086341;
+  --warn: #824709;
+  --bad: var(--destructive);
+  --tm: #604195;
 
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', Consolas, monospace;
@@ -72,16 +72,19 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 16px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: rgba(109, 124, 255, 0.25);
+    background: #cbdfff;
+    color: var(--foreground);
+  }
+  h1, h2 { text-wrap: balance; }
+  button:enabled, [role=button], summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+  td { font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0s !important; animation: none !important; }
   }
 }
-
-/* скроллбары */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #2e323d; border-radius: 6px; border: 2px solid var(--background); }
-::-webkit-scrollbar-track { background: transparent; }

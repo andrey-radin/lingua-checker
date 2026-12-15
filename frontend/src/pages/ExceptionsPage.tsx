@@ -1,177 +1,140 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+  addException, addExceptionsBulk, deleteException, errDetail, listExceptions, type ExceptionEntry,
+} from "@/api";
+import { PageHeader } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  addException, addExceptionsBulk, deleteException, listExceptions,
-  type ExceptionEntry, errDetail,
-} from "@/api";
-import { EmptyState, PageHeader } from "@/components/ui-bits";
+
+function AddExceptionDialog({ bulk = false, refresh }: { bulk?: boolean; refresh: () => Promise<void> }) {
+  const [opened, setOpened] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const id = bulk ? "exception-list" : "exception-word";
+  const title = bulk ? "Добавить список" : "Добавить слово";
+
+  async function add() {
+    if (!value.trim() || busy) return;
+    setBusy(true);
+    try {
+      if (bulk) {
+        const words = value.split(/[\s,;]+/).filter(Boolean);
+        if (!words.length) {
+          toast.error("Введите хотя бы одно слово");
+          return;
+        }
+        const { added, skipped } = await addExceptionsBulk(words);
+        toast.success(`Добавлено слов — ${added}. Уже в списке — ${skipped}.`);
+      } else {
+        await addException(value.trim());
+        toast.success("Слово добавлено в исключения");
+      }
+      setOpened(false);
+      setValue("");
+      await refresh();
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось сохранить исключения"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={opened} onOpenChange={setOpened}>
+      <DialogTrigger asChild><Button variant={bulk ? "outline" : "default"}>{title}</Button></DialogTrigger>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{title} в исключения</DialogTitle>
+          <DialogDescription>
+            {bulk && "Разделяйте слова пробелами, запятыми, точками с запятой или переносами строк. Повторы пропустим. "}
+            Русские слова сохраняются в начальной форме. Например, «магазинов» станет «магазин».
+          </DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4 text-base" onSubmit={(event) => { event.preventDefault(); void add(); }}>
+          <div className="grid gap-2">
+            <label htmlFor={id}>{bulk ? "Список слов" : "Слово"}</label>
+            {bulk ? (
+              <Textarea id={id} required value={value} className="min-h-40 md:text-base"
+                onChange={(e) => setValue(e.target.value)} />
+            ) : (
+              <Input id={id} required value={value} className="md:text-base" onChange={(e) => setValue(e.target.value)} />
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpened(false)}>Отмена</Button>
+            <Button type="submit" disabled={busy || !value.trim()}>{busy ? "Добавляем…" : "Добавить"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function ExceptionsPage() {
   const [items, setItems] = useState<ExceptionEntry[] | null>(null);
-  const [word, setWord] = useState("");
-  const [opened, setOpened] = useState(false);
-  const [bulkOpened, setBulkOpened] = useState(false);
-  const [bulkText, setBulkText] = useState("");
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const nav = useNavigate();
+  const [failed, setFailed] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
 
-  const refresh = () => listExceptions().then(setItems).catch(() => {});
-  useEffect(() => { refresh(); }, []);
+  function refresh() {
+    return listExceptions().then((response) => {
+      setItems(response);
+      setFailed(false);
+    }).catch(() => setFailed(true));
+  }
+  useEffect(() => { void refresh(); }, []);
 
-  const add = async () => {
-    if (!word.trim()) return;
+  async function remove(item: ExceptionEntry) {
+    setRemoving(item.id);
     try {
-      await addException(word.trim());
-      setWord("");
-      setOpened(false);
-      toast.success("Исключение добавлено");
-      refresh();
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка"));
-    }
-  };
-
-  const del = async (id: string) => {
-    await deleteException(id);
-    refresh();
-  };
-
-  const importBulk = async () => {
-    // разделители: переводы строк, запятые, точки с запятой, пробелы
-    const words = bulkText
-      .split(/[\s,;]+/)
-      .map((w) => w.trim())
-      .filter(Boolean);
-    if (!words.length) {
-      toast.error("Вставьте хотя бы одно слово");
-      return;
-    }
-    setBulkBusy(true);
-    try {
-      const r = await addExceptionsBulk(words);
-      toast.success(`Добавлено: ${r.added}${r.skipped ? `, пропущено дублей/мусора: ${r.skipped}` : ""}`);
-      setBulkText("");
-      setBulkOpened(false);
-      refresh();
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка импорта"));
+      await deleteException(item.id);
+      setItems((prev) => prev?.filter((e) => e.id !== item.id) ?? null);
+      toast.success(`«${item.word}» удалено из исключений`);
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось удалить исключение"));
     } finally {
-      setBulkBusy(false);
+      setRemoving(null);
     }
-  };
+  }
 
   return (
-    <div>
-      <PageHeader
-        title="Исключения"
-        sub="Слова из этого списка не считаются нарушениями — бренды, внутренние термины"
-      >
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setBulkOpened(true)}>Импорт списком</Button>
-          <Button onClick={() => setOpened(true)}>+ Добавить слово</Button>
+    <div className="min-w-0 text-base">
+      <PageHeader title="Исключения" sub="При следующих проверках сервис пропустит слова из этого списка.">
+        <div className="flex flex-wrap gap-2 max-sm:flex-col">
+          <AddExceptionDialog bulk refresh={refresh} />
+          <AddExceptionDialog refresh={refresh} />
         </div>
       </PageHeader>
-
-      <Card className="mb-3.5 overflow-hidden p-0">
-        {!items ? (
-          <div className="space-y-2 p-4"><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /></div>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Слово</TableHead>
-                <TableHead className="w-[160px]" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((e) => (
-                <TableRow key={e.id}>
-                  <TableCell className="font-mono font-semibold">{e.word}</TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" className="text-bad hover:text-bad" onClick={() => del(e.id)}>
-                      Удалить
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-              {!items.length && (
-                <TableRow>
-                  <TableCell colSpan={2}>
-                    <EmptyState title="Исключений нет" hint="Добавьте слова, которые не должны считаться нарушениями" />
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
-
-      <Card className="p-4">
-        <div className="text-[13.5px] font-semibold">Товарные знаки</div>
-        <p className="mt-1 text-[12.5px] text-muted-foreground">
-          Составные выражения и зарегистрированные обозначения ведутся на отдельной странице.
-        </p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={() => nav("/trademarks")}>
-          Перейти к товарным знакам →
-        </Button>
-      </Card>
-
-      <Dialog open={opened} onOpenChange={setOpened}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Новое исключение</DialogTitle>
-          </DialogHeader>
-          <Input
-            autoFocus
-            placeholder="напр. mybrand"
-            value={word}
-            onChange={(e) => setWord(e.currentTarget.value)}
-            onKeyDown={(e) => e.key === "Enter" && add()}
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpened(false)}>Отмена</Button>
-            <Button onClick={add}>Сохранить</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={bulkOpened} onOpenChange={setBulkOpened}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Импорт исключений списком</DialogTitle>
-          </DialogHeader>
-          <Textarea
-            autoFocus
-            placeholder={"checkout\nsmartwatch\nmybrand, premium"}
-            value={bulkText}
-            onChange={(e) => setBulkText(e.currentTarget.value)}
-            className="min-h-[180px] font-mono text-[13px]"
-          />
-          <p className="text-xs text-muted-foreground">
-            По одному слову на строку или через запятую/пробел. Русские слова
-            приводятся к нормальной форме («магазинов» → «магазин»);
-            латинские — как есть. Дубликаты пропускаются.
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkOpened(false)}>Отмена</Button>
-            <Button onClick={importBulk} disabled={bulkBusy}>
-              {bulkBusy ? "Импорт…" : "Импортировать"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Для фирменных наименований есть отдельный раздел{" "}
+        <Link className="text-primary underline underline-offset-4" to="/trademarks">«Товарные знаки»</Link>.
+      </p>
+      {failed ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          Не удалось загрузить исключения.
+          <Button variant="outline" onClick={refresh}>Повторить</Button>
+        </div>
+      ) : !items ? (
+        <div role="status"><span className="sr-only">Загружаем исключения…</span><Skeleton className="h-24" /></div>
+      ) : !items.length ? (
+        <p className="border-y py-8 text-center text-muted-foreground">В списке пока нет исключений.</p>
+      ) : (
+        <ul className="divide-y border-y">
+          {items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+              <span className="font-medium [overflow-wrap:anywhere]">{item.word}</span>
+              <Button variant="ghost" className="text-bad hover:text-bad" disabled={removing !== null}
+                aria-label={`Удалить «${item.word}» из исключений`} onClick={() => remove(item)}>Удалить</Button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

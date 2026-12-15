@@ -1,394 +1,246 @@
 import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { addException, checkText, checkUrl, errDetail, exportTextCheck, uploadFile, type CheckTextResponse, type TextFinding } from "@/api";
-import { LawChips, SeverityBadge, TypeDot, ConfidenceFilter, confidenceThreshold } from "@/components/ui-bits";
+import {
+  addException, checkText, checkUrl, errDetail, exportTextCheck, uploadFile,
+  type CheckTextResponse, type TextFinding,
+} from "@/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { ConfidenceFilter, LawChips, SeverityBadge, TypeDot } from "@/components/ui-bits";
+import { confidenceThreshold, isPossibleName } from "@/lib/checks";
+import CheckModes from "@/components/CheckModes";
+import { fmtNum } from "@/lib/format";
 import { suggestionFor } from "@/lib/suggestions";
 import { cn } from "@/lib/utils";
-import { fmtNum } from "@/lib/format";
 
-interface Segment {
-  text: string;
-  finding?: TextFinding;
-}
-
-function buildSegments(text: string, findings: TextFinding[]): Segment[] {
-  const sorted = [...findings].sort((a, b) => a.start - b.start);
-  const segs: Segment[] = [];
-  let pos = 0;
-  for (const f of sorted) {
-    if (f.start < pos || f.end <= f.start || f.end > text.length) continue;
-    if (f.start > pos) segs.push({ text: text.slice(pos, f.start) });
-    segs.push({ text: text.slice(f.start, f.end), finding: f });
-    pos = f.end;
-  }
-  if (pos < text.length) segs.push({ text: text.slice(pos) });
-  return segs;
-}
+type Result = CheckTextResponse & { source: string; mode: string };
 
 export default function TextPage() {
   const [params] = useSearchParams();
-  const [mode, setMode] = useState<"text" | "url" | "file">(
-    params.get("mode") === "url" ? "url" : "text",
-  );
+  const requested = params.get("mode");
+  const mode = requested === "url" || requested === "file" ? requested : "text";
+  const initialUrl = params.get("u") ?? "";
+  const [draft, setDraft] = useState({ initialUrl, value: initialUrl });
+  const url = draft.initialUrl === initialUrl ? draft.value : initialUrl;
   const [text, setText] = useState("");
-  const [url, setUrl] = useState(params.get("u") ?? "");
-  const [resultText, setResultText] = useState("");
-  const [findings, setFindings] = useState<TextFinding[] | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [totalTokens, setTotalTokens] = useState(0);
+  const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
-  const [selIdx, setSelIdx] = useState<number | null>(null);
-  const [exclBusy, setExclBusy] = useState(false);
-  const [exportBusy, setExportBusy] = useState(false);
-  const [minConf, setMinConf] = useState("all");
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const markNotViolation = async () => {
-    if (!selected) return;
-    setExclBusy(true);
+  async function run(file?: File) {
+    const value = mode === "url" ? url.trim() : text.trim();
+    if (busy || (mode === "file" ? !file : !value)) return;
+    setBusy(true);
+    setResult(null);
     try {
-      await addException(selected.normal_form);
-      toast.success(`«${selected.normal_form}» — в исключениях, больше не находка`);
-    } catch (e: any) {
-      toast.error(errDetail(e, "Не удалось добавить исключение"));
+      const response = file ? await uploadFile(file) : mode === "url"
+        ? await checkUrl(value.includes("://") ? value : `https://${value}`) : await checkText(value);
+      const source = response.source_url || file?.name || (mode === "url" ? value : "Введённый текст");
+      setResult({ ...response, source, mode });
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось выполнить проверку. Попробуйте ещё раз."));
     } finally {
-      setExclBusy(false);
+      setBusy(false);
     }
-  };
+  }
 
-  const applyResult = (r: CheckTextResponse) => {
-    setResultText(r.text || "");
-    setFindings(r.findings);
-    setNote(r.note ?? null);
-    setSourceUrl(r.source_url ?? null);
-    setTotalTokens(r.total_tokens);
-    setSelIdx(r.findings.length ? 0 : null);
-  };
+  return (
+    <div className="mx-auto min-w-0 max-w-4xl text-base">
+      <CheckModes mode={mode} url={url} />
+      {mode === "file" ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed p-5">
+          <div>
+            <p>Документ TXT, DOCX или PDF</p>
+            <p id="file-hint" className="mt-1 text-sm text-muted-foreground">Проверка начнётся сразу после выбора файла.</p>
+          </div>
+          <input ref={fileRef} hidden type="file" accept=".txt,.docx,.pdf" aria-label="Документ для проверки"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void run(file);
+            }} />
+          <Button disabled={busy} aria-describedby="file-hint" onClick={() => fileRef.current?.click()}>Выбрать файл</Button>
+        </div>
+      ) : (
+        <form className="grid gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void run(); }}>
+          {mode === "url" ? (
+            <>
+              <label htmlFor="page-url" className="col-span-full font-medium">Адрес страницы</label>
+              <Input id="page-url" inputMode="url" required value={url} className="h-12 md:text-base"
+                placeholder="https://example.ru/page" aria-describedby="url-hint"
+                onChange={(e) => setDraft({ initialUrl, value: e.target.value })} />
+              <p id="url-hint" className="order-last col-span-full text-sm text-muted-foreground">
+                Проверим только эту страницу, без переходов по ссылкам.
+              </p>
+            </>
+          ) : (
+            <>
+              <label htmlFor="check-text" className="col-span-full font-medium">Текст для проверки</label>
+              <Textarea id="check-text" required value={text} onChange={(e) => setText(e.target.value)}
+                placeholder="Введите или вставьте текст" className="col-span-full min-h-48 resize-y p-4 leading-relaxed md:text-base" />
+            </>
+          )}
+          <Button type="submit" size="lg" className="sm:justify-self-start" disabled={busy || !(mode === "url" ? url : text).trim()}>
+            {mode === "url" ? "Проверить страницу" : "Проверить текст"}
+          </Button>
+        </form>
+      )}
+      <div role="status" className={busy ? "mt-4 text-muted-foreground" : "sr-only"}>
+        {busy ? "Идёт проверка…" : result && (result.note || `Проверка завершена. Отмечено слов — ${result.findings.length}.`)}
+      </div>
+      {result?.mode === mode && <Results result={result} />}
+    </div>
+  );
+}
 
-  const doExport = async (format: "xlsx" | "pdf") => {
-    if (!viewFindings) return;
+function analyzeFindings(text: string, findings: TextFinding[]) {
+  const groups = new Map<string, { finding: TextFinding; count: number }>();
+  const segments: { text: string; finding?: TextFinding }[] = [];
+  // Смещения в ответе сервера заданы в символах Unicode.
+  const chars = Array.from(text);
+  let pos = 0;
+  for (const finding of [...findings].sort((a, b) => a.start - b.start)) {
+    const key = `${finding.normal_form}|${finding.violation_type}`;
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { finding, count: 1 });
+    const { start, end } = finding;
+    if (start < pos || end <= start || end > chars.length) continue;
+    if (start > pos) segments.push({ text: chars.slice(pos, start).join("") });
+    segments.push({ text: chars.slice(start, end).join(""), finding });
+    pos = end;
+  }
+  if (pos < chars.length) segments.push({ text: chars.slice(pos).join("") });
+  return { segments, groups: [...groups.values()].sort((a, b) => b.count - a.count) };
+}
+
+function Results({ result }: { result: Result }) {
+  const [minConf, setMinConf] = useState("all");
+  const [selection, setSelection] = useState<TextFinding | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const details = useRef<HTMLElement>(null);
+  const { findings, segments, groups } = useMemo(() => {
+    const threshold = confidenceThreshold(minConf);
+    const findings = result.findings.filter((f) => f.confidence * 100 >= threshold);
+    return { findings, ...analyzeFindings(result.text, findings) };
+  }, [minConf, result]);
+  const selected = selection ?? findings[0];
+  const foreign = findings.filter(f => ["foreign_word", "foreign_phrase", "cyrillic_loanspelling"].includes(f.violation_type)).length;
+  const names = findings.filter(f => isPossibleName(f.violation_type)).length;
+
+  function select(finding: TextFinding) {
+    setSelection(finding);
+    details.current?.focus();
+  }
+
+  async function download(format: "xlsx" | "pdf") {
     setExportBusy(true);
     try {
-      await exportTextCheck({
-        source: sourceUrl ?? fileName ?? "Вставленный текст",
-        findings: viewFindings,
-        total_tokens: totalTokens,
-        format,
-      });
-      toast.success(`Отчёт ${format.toUpperCase()} скачан`);
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка экспорта"));
+      await exportTextCheck({ source: result.source, findings, total_tokens: result.total_tokens, format });
+      toast.success(`Скачивание отчёта ${format.toUpperCase()} началось`);
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось скачать отчёт"));
     } finally {
       setExportBusy(false);
     }
-  };
-
-  const run = async (t?: string) => {
-    const value = (t ?? text).trim();
-    if (!value) return;
-    setBusy(true);
-    try {
-      const r = await checkText(value);
-      setFileName(null);
-      applyResult(r);
-      if (r.note) toast.info(r.note);
-      else if (!r.findings.length) toast.success("Нарушений не найдено");
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка проверки"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const runUrl = async () => {
-    const value = url.trim();
-    if (!value) return;
-    setBusy(true);
-    try {
-      const r = await checkUrl(value);
-      setFileName(null);
-      applyResult(r);
-      if (r.note) toast.info(r.note);
-      else toast.success(`Страница проверена: ${r.findings_count} находок`);
-    } catch (e: any) {
-      toast.error(errDetail(e, "Не удалось проверить страницу"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onFile = async (f: File | null) => {
-    if (!f) return;
-    setBusy(true);
-    try {
-      const r = await uploadFile(f);
-      setFileName(f.name);
-      applyResult(r);
-      toast.success(`Файл проверен: ${r.findings_count} находок`);
-    } catch (e: any) {
-      toast.error(errDetail(e, "Ошибка файла"));
-    } finally {
-      setBusy(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  };
-
-  // фильтр по уверенности — применяется к разметке, инспектору и экспорту
-  const thr = confidenceThreshold(minConf);
-  const viewFindings = useMemo(
-    () => (findings && thr ? findings.filter((f) => f.confidence * 100 >= thr) : findings),
-    [findings, thr],
-  );
-
-  const segments = useMemo(
-    () => (resultText && viewFindings ? buildSegments(resultText, viewFindings) : []),
-    [resultText, viewFindings],
-  );
-
-  // индекс выбранной находки в плоском списке viewFindings
-  const selected = selIdx !== null ? viewFindings?.[selIdx] ?? null : null;
-
-  // сгруппированный список для инспектора
-  const grouped = useMemo(() => {
-    if (!viewFindings) return [];
-    const m = new Map<string, { finding: TextFinding; count: number }>();
-    for (const f of viewFindings) {
-      const k = `${f.normal_form}|${f.violation_type}`;
-      const cur = m.get(k);
-      if (cur) cur.count += 1;
-      else m.set(k, { finding: f, count: 1 });
-    }
-    return [...m.values()].sort((a, b) => b.count - a.count);
-  }, [viewFindings]);
-
-  const badCount = viewFindings?.filter((f) => f.violation_type !== "possible_trademark" && f.violation_type !== "unrecognized_word").length ?? 0;
-  const tmCount = viewFindings?.filter((f) => f.violation_type === "possible_trademark").length ?? 0;
+  }
 
   return (
-    <div>
-      <div className="mb-5">
-        <h1 className="text-xl font-semibold tracking-tight">Проверка текста</h1>
-        <p className="mt-1 text-[13px] text-muted-foreground">
-          Вставьте текст или загрузите файл (.txt, .docx, .pdf) — находки подсветятся прямо в тексте
-        </p>
-      </div>
-
-      <Card className="mb-3.5 p-5">
-        <Tabs value={mode} onValueChange={(v) => setMode(v as "text" | "url" | "file")}>
-          <TabsList>
-            <TabsTrigger value="text">Текст</TabsTrigger>
-            <TabsTrigger value="url">Страница</TabsTrigger>
-            <TabsTrigger value="file">Файл</TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {mode === "text" && (
-          <Textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Вставьте текст для проверки…"
-            className="mt-4 min-h-[190px] resize-y border-0 bg-transparent p-0 text-[14px] leading-[1.7] shadow-none focus-visible:ring-0"
-          />
-        )}
-        {mode === "url" && (
-          <div className="mt-4">
-            <Input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && runUrl()}
-              placeholder="https://example.ru/page — одна страница, без обхода сайта"
-              className="font-mono text-[13px]"
-            />
-            <p className="mt-2 text-xs text-muted-foreground">
-              Быстрая проверка одной страницы. Для обхода всего сайта — «Скан сайта» на дашборде.
-            </p>
-          </div>
-        )}
-        {mode === "file" && (
-          <div className="mt-4 rounded-lg border border-dashed border-border p-6 text-center text-[13px] text-muted-foreground">
-            Выберите файл .txt, .docx или .pdf — проверим его содержимое.
-            <div className="mt-2 text-xs">До {10} МБ.</div>
-          </div>
-        )}
-
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
-          <div className="flex items-center gap-2 text-xs">
-            {viewFindings && (
-              <>
-                {badCount > 0 && <span className="rounded-full border border-bad/40 bg-bad/10 px-2 py-0.5 text-bad">{badCount} иностр.</span>}
-                {tmCount > 0 && <span className="rounded-full border border-tm/40 bg-tm/10 px-2 py-0.5 text-tm">{tmCount} возможных ТЗ</span>}
-                {viewFindings.length === 0 && !note && <span className="text-ok">чисто</span>}
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {mode !== "file" ? (
-              <Button
-                onClick={mode === "url" ? runUrl : () => run()}
-                disabled={busy || (mode === "url" ? !url.trim() : !text.trim())}
-              >
-                {busy ? "Проверка…" : mode === "url" ? "Проверить страницу" : "Проверить текст"}
-              </Button>
-            ) : (
-              <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".txt,.docx,.pdf"
-                  className="hidden"
-                  onChange={(e) => onFile(e.target.files?.[0] ?? null)}
-                />
-                <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
-                  Выбрать файл
-                </Button>
-              </>
-            )}
-          </div>
+    <section className="mt-7 space-y-4 border-t pt-5 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold">Результат проверки</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <ConfidenceFilter value={minConf} onChange={(value) => { setMinConf(value); setSelection(null); }} />
+          {(["pdf", "xlsx"] as const).map((format) => (
+            <Button key={format} variant="outline" size="sm" disabled={exportBusy} onClick={() => download(format)}
+              aria-label={`Скачать отчёт в формате ${format.toUpperCase()}`}>{format.toUpperCase()}</Button>
+          ))}
         </div>
-      </Card>
-
-      {findings !== null && (
-        <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_300px]">
-          <Card className="p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[13.5px] font-semibold">
-                Результат: {viewFindings && viewFindings.length === 0
-                  ? "нарушений не найдено"
-                  : `${fmtNum(viewFindings?.length ?? 0)} находок в ${fmtNum(viewFindings?.length ? new Set((viewFindings ?? []).map((f) => f.normal_form)).size : 0)} словах`}
-                {thr > 0 && findings && findings.length !== (viewFindings?.length ?? 0) && (
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    (показано из {fmtNum(findings.length)})
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <ConfidenceFilter
-                  value={minConf}
-                  onChange={(v) => { setMinConf(v); setSelIdx(findings?.length ? 0 : null); }}
-                />
-                <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={exportBusy} onClick={() => doExport("pdf")}>
-                  PDF
-                </Button>
-                <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={exportBusy} onClick={() => doExport("xlsx")}>
-                  XLSX
-                </Button>
+      </div>
+      {result.mode !== "text" && <p className="text-sm text-muted-foreground">Источник — {result.source}</p>}
+      {result.note && <p>{result.note}</p>}
+      {!findings.length ? (
+        !result.note && <p role="status">{result.findings.length
+          ? "При выбранном уровне уверенности нет совпадений. Измените фильтр, чтобы увидеть остальные слова."
+          : "Сервис не нашёл слов, которые стоит проверить дополнительно."}</p>
+      ) : (
+        <>
+          <div role="status" className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            <span>Показано совпадений — {fmtNum(findings.length)} из {fmtNum(result.findings.length)}</span>
+            <span>Разных слов — {fmtNum(new Set(findings.map((f) => f.normal_form)).size)}</span>
+            {foreign > 0 && <span>Иностранных слов, выражений и заимствований — {fmtNum(foreign)}</span>}
+            {names > 0 && <span>Возможных имён, названий и товарных знаков — {fmtNum(names)}</span>}
+          </div>
+          <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_minmax(17rem,35%)]">
+            <div className="min-w-0">
+              <p className="mb-2 text-sm text-muted-foreground">Выберите подчёркнутое слово, чтобы посмотреть разбор.</p>
+              <div className="max-h-[60dvh] overflow-y-auto p-1 leading-8 whitespace-pre-wrap">
+                {segments.map(({ text, finding }, i) => finding ? (
+                  <button key={i} type="button" aria-pressed={selected === finding} onClick={() => select(finding)}
+                    className={cn("max-w-full cursor-pointer rounded-sm border-b-2 leading-6 hover:bg-muted focus-visible:outline-2",
+                      isPossibleName(finding.violation_type) || finding.violation_type === "unrecognized_word" ? "border-tm" : "border-bad",
+                      selected === finding && "bg-primary/10 outline outline-primary")}>
+                    {text}
+                  </button>
+                ) : <span key={i}>{text}</span>)}
               </div>
             </div>
-            {sourceUrl && (
-              <div className="mb-2 truncate font-mono text-[11.5px] text-muted-foreground">
-                источник: {sourceUrl}
-              </div>
-            )}
-            {!viewFindings?.length ? (
-              <p className={cn("text-sm", note ? "text-muted-foreground" : "text-ok")}>
-                {note ?? "Текст соответствует требованиям — иностранных слов без кириллического сопровождения не обнаружено."}
-              </p>
-            ) : (
-              <div className="text-[14.5px] leading-[1.85]">
-                {segments.map((seg, i) =>
-                  seg.finding ? (
-                    <mark
-                      key={i}
-                      data-idx={viewFindings.indexOf(seg.finding)}
-                      onClick={() => setSelIdx(viewFindings.indexOf(seg.finding!))}
-                      className={cn(
-                        "cursor-pointer rounded-[3px] border-b-2 bg-transparent px-px text-inherit transition-colors",
-                        seg.finding.violation_type === "possible_trademark" || seg.finding.violation_type === "unrecognized_word"
-                          ? "border-tm hover:bg-tm/10"
-                          : "border-bad hover:bg-bad/10",
-                        selected === seg.finding && "bg-bad/15 outline outline-1 outline-bad",
-                        selected === seg.finding && (seg.finding.violation_type === "possible_trademark" || seg.finding.violation_type === "unrecognized_word") && "bg-tm/15 outline-tm",
-                      )}
-                    >
-                      {seg.text}
-                    </mark>
-                  ) : (
-                    <span key={i}>{seg.text}</span>
-                  ),
-                )}
-              </div>
-            )}
-          </Card>
-
-          {/* Инспектор */}
-          <div className="xl:sticky xl:top-[66px]">
-            <Card className="p-4">
-              {selected ? (
-                <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[15px] font-semibold">{selected.word}</span>
-                    <SeverityBadge type={selected.violation_type} />
-                  </div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    норм. форма: <span className="font-mono">{selected.normal_form}</span>
-                  </div>
-                  {(selected.violation_type === "foreign_word" || selected.violation_type === "cyrillic_loanspelling") &&
-                    suggestionFor(selected.normal_form) && (
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      возможная замена: <b className="text-foreground">{suggestionFor(selected.normal_form)}</b>
-                    </div>
-                  )}
-                  <div className="my-2.5 space-y-1 border-y border-dashed border-border py-1 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">уверенность</span>
-                      <b className="font-medium text-foreground">{Math.round(selected.confidence * 100)}%</b>
-                    </div>
-                  </div>
-                  <div className="mb-1 text-xs text-muted-foreground">правовое основание</div>
-                  <LawChips normRef={selected.norm_ref} />
-                  <div className="mt-3 rounded-md bg-muted p-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
-                    «{selected.context}»
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-3 w-full text-xs"
-                    disabled={exclBusy}
-                    onClick={markNotViolation}
-                  >
-                    {exclBusy ? "Добавление…" : "Не нарушение — в исключения"}
-                  </Button>
-                </>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Кликните по подсвеченному слову в тексте, чтобы увидеть разбор.
-                </p>
-              )}
-
-              {grouped.length > 1 && (
-                <div className="mt-3.5 border-t border-border pt-2">
-                  {grouped.map((g) => {
-                    const idx = viewFindings?.indexOf(g.finding) ?? -1;
-                    return (
-                      <button
-                        key={`${g.finding.normal_form}|${g.finding.violation_type}`}
-                        onClick={() => setSelIdx(idx)}
-                        className={cn(
-                          "flex w-full items-center gap-2 border-b border-border py-2 text-left text-[12.5px] last:border-0",
-                          "hover:text-primary",
-                          selIdx === idx && "text-primary",
-                        )}
-                      >
-                        <TypeDot type={g.finding.violation_type} />
-                        <span className="font-mono font-medium">{g.finding.word}</span>
-                        <span className="ml-auto text-[11.5px] text-muted-foreground">×{g.count}</span>
-                      </button>
-                    );
-                  })}
+            <aside ref={details} tabIndex={-1} aria-labelledby="selected-word"
+              className="min-w-0 scroll-mt-24 border-t pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
+              <WordDetails finding={selected} />
+              {groups.length > 1 && (
+                <div className="mt-5 max-h-64 divide-y overflow-y-auto border-t">
+                  {groups.map(({ finding, count }) => (
+                    <button key={`${finding.normal_form}|${finding.violation_type}`} onClick={() => select(finding)}
+                      aria-pressed={selected.normal_form === finding.normal_form && selected.violation_type === finding.violation_type}
+                      className="flex w-full items-center gap-2 px-1 py-2 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-pressed:font-semibold">
+                      <TypeDot type={finding.violation_type} />{finding.word}
+                      <span className="ml-auto text-sm text-muted-foreground">×{fmtNum(count)}</span>
+                    </button>
+                  ))}
                 </div>
               )}
-            </Card>
+            </aside>
           </div>
-        </div>
+        </>
       )}
+    </section>
+  );
+}
+
+function WordDetails({ finding }: { finding: TextFinding }) {
+  const [busy, setBusy] = useState(false);
+  const replacement = suggestionFor(finding.normal_form);
+
+  async function exclude() {
+    setBusy(true);
+    try {
+      await addException(finding.normal_form);
+      toast.success(`«${finding.normal_form}» добавлено в исключения для следующих проверок`);
+    } catch (error) {
+      toast.error(errDetail(error, "Не удалось добавить исключение"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 id="selected-word" aria-live="polite" className="text-lg font-semibold">{finding.word}</h3>
+        <SeverityBadge type={finding.violation_type} />
+      </div>
+      {finding.normal_form !== finding.word.toLowerCase() && <p className="text-sm text-muted-foreground">Начальная форма — {finding.normal_form}</p>}
+      {replacement && <p>{isPossibleName(finding.violation_type) ? "Если это не имя или название, возможна замена" : "Возможная замена"} — <strong>{replacement}</strong></p>}
+      <blockquote className="border-l-2 pl-3">«{finding.context}»</blockquote>
+      <p className="text-sm text-muted-foreground">Уверенность сервиса — {Math.round(finding.confidence * 100)}%</p>
+      {finding.norm_ref && <div>
+        <p className="mb-1 text-sm text-muted-foreground">Связанные нормы закона</p>
+        <LawChips normRef={finding.norm_ref} />
+      </div>}
+      <Button variant="outline" disabled={busy} onClick={exclude}>{busy ? "Добавляем…" : "Добавить в исключения"}</Button>
     </div>
   );
 }

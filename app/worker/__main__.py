@@ -59,19 +59,20 @@ async def _maybe_schedule_scans() -> None:
         st = sc.stats or {}
         rh = int(st["rescan_hours"])
         # серия ещё работает — не дублируем
-        if sc.status != "completed":
+        if sc.status not in ("completed", "partial", "failed"):
             continue
         # SQLite может вернуть naive datetime — приводим к UTC
-        created = sc.created_at
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        due = created + timedelta(hours=rh)
+        finished = sc.finished_at or sc.created_at
+        if finished.tzinfo is None:
+            finished = finished.replace(tzinfo=timezone.utc)
+        due = finished + timedelta(hours=rh)
         if now < due:
             continue
         async with SessionLocal() as s:
-            # перепроверяем актуальность под локом записи
+            # Пользователь мог отменить расписание после выборки серий.
             fresh = await s.get(Scan, sc.id)
-            if fresh is None or fresh.status != "completed":
+            if (fresh is None or fresh.status not in ("completed", "partial", "failed")
+                    or (fresh.stats or {}).get("rescan_hours") != rh):
                 continue
             new_scan = Scan(
                 id=str(uuid.uuid4()),
@@ -79,6 +80,7 @@ async def _maybe_schedule_scans() -> None:
                 status="queued",
                 max_depth=sc.max_depth,
                 max_pages=sc.max_pages,
+                render_mode=sc.render_mode,
                 stats={
                     "pages_processed": 0,
                     "total_violations": 0,
@@ -157,13 +159,19 @@ async def main() -> None:
             try:
                 final = await _dispatch(job, lexicon)
                 async with SessionLocal() as s:
-                    await finish_job(s, job.id, "completed" if final == "completed" else final)
+                    await finish_job(s, job.id, final)
                     await s.commit()
                 logger.info("job %s finished: %s", job.id, final)
             except Exception as e:
                 logger.exception("job %s failed: %s", job.id, e)
                 async with SessionLocal() as s:
                     await finish_job(s, job.id, "failed", error=str(e))
+                    if job.type == "scan_site" and job.payload.get("scan_id"):
+                        scan = await s.get(Scan, job.payload["scan_id"])
+                        if scan and scan.status in ("queued", "running", "pause_requested", "stop_requested"):
+                            scan.status = "failed"
+                            scan.finished_at = datetime.now(timezone.utc)
+                            scan.stats = {**scan.stats, "status_detail": "processing_error"}
                     await s.commit()
         except Exception as e:
             logger.exception("worker loop error: %s", e)
